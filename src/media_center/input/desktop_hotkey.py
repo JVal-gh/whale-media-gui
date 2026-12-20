@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 class DesktopHotkey(QObject):
     activated = Signal()
     keyboard_mouse = Signal()
+    escape_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -14,6 +15,7 @@ class DesktopHotkey(QObject):
         self.timer.timeout.connect(self.poll)
         self.previous_keys = bytes(32)
         self.previous_buttons = 0
+        self.escape_grabbed = False
 
     def start(self):
         if self.display:
@@ -44,6 +46,7 @@ class DesktopHotkey(QObject):
             return False
         self.root = x.XDefaultRootWindow(self.display)
         self.code = x.XKeysymToKeycode(self.display, x.XStringToKeysym(b"m"))
+        self.escape_code = x.XKeysymToKeycode(self.display, x.XStringToKeysym(b"Escape"))
         if not self.code:
             self.stop()
             return False
@@ -68,6 +71,17 @@ class DesktopHotkey(QObject):
         self.snapshot()
         return True
 
+    def set_escape_active(self, active):
+        if not self.display or self.escape_grabbed == active:
+            return
+        for mod in (0, 2, 16, 18):
+            if active:
+                self.x.XGrabKey(self.display, self.escape_code, mod, self.root, 0, 1, 1)
+            else:
+                self.x.XUngrabKey(self.display, self.escape_code, mod, self.root)
+        self.x.XSync(self.display, 0)
+        self.escape_grabbed = active
+
     def snapshot(self):
         if not self.display:
             return bytes(32), 0
@@ -91,11 +105,16 @@ class DesktopHotkey(QObject):
         while self.x.XPending(self.display):
             self.x.XNextEvent(self.display, ctypes.byref(event))
             if event[0] == 2:
-                self.activated.emit()
+                keycode = (event[10] >> 32) & 0xff
+                if self.escape_grabbed and keycode == self.escape_code:
+                    self.escape_requested.emit()
+                elif keycode == self.code:
+                    self.activated.emit()
                 return
 
     def stop(self):
         self.timer.stop()
         if self.display:
+            self.set_escape_active(False)
             self.x.XCloseDisplay(self.display)
             self.display = None

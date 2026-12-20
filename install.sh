@@ -26,7 +26,7 @@ packages=(
     python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets
     python3-pyside6.qtsvg python3-pyside6.qtopengl python3-pyside6.qtopenglwidgets
     python3-pyside6.qtquickwidgets
-    python3-evdev python3-dbus python3-gi gir1.2-glib-2.0 qt6-qpa-plugins
+    python3-evdev python3-dbus python3-gi gir1.2-glib-2.0 gir1.2-atspi-2.0 at-spi2-core qt6-qpa-plugins
     blueman bluez bluez-obexd upower pulseaudio-utils dbus-user-session
     libx11-6 libxtst6 libxfixes3 x11-utils iproute2 util-linux xdg-utils xdg-user-dirs
     xfce4-settings xfce4-session xfce4-terminal xfconf polkitd mate-polkit

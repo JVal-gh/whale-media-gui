@@ -14,6 +14,9 @@ def card_icon(text, parent=None, *, name=None):
     elif name and name.casefold() == "bluetooth":
         label.setText("")
         label.setPixmap(tint_icon(QIcon(str(Path(__file__).resolve().parents[1] / "assets/bluetooth.svg"))).pixmap(32, 32))
+    elif name and name.casefold() == "ver escritorio" and text == "▣":
+        label.setText("")
+        label.setPixmap(tile_icon(text, glyph_size=36).pixmap(32, 32))
     label.setObjectName("cardIcon")
     label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     return label

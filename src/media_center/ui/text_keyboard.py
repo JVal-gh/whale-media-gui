@@ -191,6 +191,13 @@ class TextKeyboard(QWidget):
                 return True
         return super().eventFilter(watched, event)
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 class KeyboardOverlay(QWidget):
     """Floating keyboard hosted over the current Media Center page."""

@@ -18,7 +18,7 @@ Install the core interface and controller packages:
 sudo apt update
 sudo apt install python3 python3-pyside6.qtcore python3-pyside6.qtgui \
   python3-pyside6.qtwidgets python3-pyside6.qtsvg python3-evdev \
-  python3-dbus python3-gi bluez blueman libx11-6 libxtst6 libxfixes3 \
+  python3-dbus python3-gi gir1.2-atspi-2.0 at-spi2-core bluez blueman libx11-6 libxtst6 libxfixes3 \
   x11-utils iproute2 util-linux xdg-utils
 ```
 

@@ -4,6 +4,8 @@ import re
 import subprocess
 from .mapping import load_mapping
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
 from ..ui.accent import themed_stylesheet
 
@@ -39,6 +41,7 @@ class DesktopInput:
         self.keyboard = None
         self.shift = False
         self.held_buttons = set()
+        self.click_origin = None
         self.settings_buttons = set()
         self._paste_target_time = 0.0
         self._paste_target = "normal"
@@ -148,8 +151,14 @@ class DesktopInput:
                     self.x.XFlush(self.display)
                     if value:
                         self.held_buttons.add(button)
+                        if button == 1:
+                            self.click_origin = QCursor.pos()
                     else:
                         self.held_buttons.discard(button)
+                        if button == 1 and self.click_origin is not None:
+                            origin, self.click_origin = self.click_origin, None
+                            if (QCursor.pos() - origin).manhattanLength() < QApplication.startDragDistance():
+                                return origin
                 return
         if value != 1:
             return
@@ -194,6 +203,7 @@ class DesktopInput:
             self.dpad_next = now + .16
 
     def release_buttons(self):
+        self.click_origin = None
         for button in self.held_buttons:
             self.xt.XTestFakeButtonEvent(self.display, button, 0, 0)
         if self.held_buttons:

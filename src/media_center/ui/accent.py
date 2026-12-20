@@ -46,7 +46,7 @@ def themed_stylesheet(style):
     return re.sub(pattern, replace, style)
 
 
-def tile_icon(symbol, brand=None):
+def tile_icon(symbol, brand=None, glyph_size=None):
     from .brand_icons import brand_icon
     size = 40
     pix = QPixmap(size, size)
@@ -57,7 +57,7 @@ def tile_icon(symbol, brand=None):
         brand_icon(brand).paint(painter, 3, 3, size - 6, size - 6)
     else:
         font = painter.font()
-        font.setPixelSize(27)
+        font.setPixelSize(glyph_size or 27)
         painter.setFont(font)
         painter.setPen(QColor(accent_color()))
         painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, symbol)

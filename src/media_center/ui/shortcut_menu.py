@@ -31,6 +31,7 @@ class ShortcutMenu(QWidget):
     closed = Signal()
     typed = Signal(str)
     keyboard_opened = Signal()
+    keyboard_closed = Signal()
 
     def __init__(self, scale=1):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
@@ -150,6 +151,8 @@ class ShortcutMenu(QWidget):
             self.buttons[self.index].click()
 
     def close_panel(self):
+        if self.in_keyboard:
+            self.keyboard_closed.emit()
         self.hide()
         self.closed.emit()
 

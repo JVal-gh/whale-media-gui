@@ -20,6 +20,7 @@ class Controller(QObject):
     connected = Signal(str)
     shortcut_requested = Signal()
     desktop_activity = Signal()
+    desktop_clicked = Signal(int, int)
     activity = Signal()
     keyboard_delete = Signal()
     keyboard_accept = Signal()
@@ -297,7 +298,9 @@ class Controller(QObject):
                             elif event.code == self.ecodes.BTN_EAST:
                                 self.back.emit()
                         continue
-                    self.desktop.button(event.code, event.value)
+                    point = self.desktop.button(event.code, event.value)
+                    if point is not None:
+                        self.desktop_clicked.emit(point.x(), point.y())
                     if event.value == 1:
                         self.desktop_activity.emit()
                     continue

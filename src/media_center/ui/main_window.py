@@ -596,7 +596,8 @@ class CarouselHomePage(QWidget):
                             image = tint_icon(QIcon(str(Path(__file__).resolve().parents[1] / "assets/bluetooth.svg"))).pixmap(40, 40).toImage()
                         else:
                             image = tile_icon("" if icon.startswith("brand:") else icon,
-                                              icon if icon.startswith("brand:") else None).pixmap(40, 40).toImage()
+                                              icon if icon.startswith("brand:") else None,
+                                              36 if name.casefold() == "ver escritorio" and icon == "▣" else None).pixmap(40, 40).toImage()
                         size.setWidth(image.width())
                         size.setHeight(image.height())
                         return image
@@ -2206,8 +2207,10 @@ class MainWindow(QMainWindow):
         self.keyboard_overlay = None
         self.keyboard_callbacks = None
         self.keyboard_previous_focus = None
+        self.keyboard_auto_skip = None
         self.shortcut_menu = None
         self.desktop_hotkey.activated.connect(self.open_shortcut_menu)
+        self.desktop_hotkey.escape_requested.connect(self._close_external_keyboard)
         self.last_input = "controller"
         self.hint_collapsed = False
         self.desktop_hotkey.keyboard_mouse.connect(lambda: self.set_input_mode("keyboard"))
@@ -2279,8 +2282,10 @@ class MainWindow(QMainWindow):
         self.controller.shortcut_requested.connect(self.open_shortcut_menu)
         self.external_text = ExternalTextSender(lambda: self.controller.desktop, self)
         self.controller.activity.connect(lambda: self.set_input_mode("controller"))
+        QApplication.instance().focusChanged.connect(self._controller_text_focus)
         self.controller.desktop_activity.connect(self.desktop_controller_activity)
-        from PySide6.QtWidgets import QApplication
+        self.controller.desktop_clicked.connect(self._check_text_click)
+        self._text_probe = None
         QApplication.instance().installEventFilter(self)
         QApplication.instance().applicationStateChanged.connect(lambda _: QTimer.singleShot(120, self._sync_controller_grab))
         QApplication.instance().focusWindowChanged.connect(lambda _: QTimer.singleShot(120, self._sync_controller_grab))
@@ -2903,6 +2908,33 @@ class MainWindow(QMainWindow):
             return success
         self.fade_then_launch(launch)
 
+    def _check_text_click(self, x, y):
+        import sys
+        if self._text_probe is not None:
+            self._text_probe.kill()
+        desktop = self.controller.desktop
+        probe = QProcess(self)
+        self._text_probe = probe
+
+        def finish(*_):
+            probe.deleteLater()
+            if self._text_probe is not probe:
+                return
+            self._text_probe = None
+            if (desktop is not None and self.controller.desktop is desktop
+                    and not self.controller.shortcut_open and not desktop.held_buttons
+                    and bytes(probe.readAllStandardOutput()).strip() == b"editable"):
+                self.open_shortcut_menu()
+                self.shortcut_menu.open_keyboard()
+
+        probe.finished.connect(finish)
+        probe.errorOccurred.connect(lambda error: finish() if error == QProcess.ProcessError.FailedToStart else None)
+        timeout = QTimer(probe)
+        timeout.setSingleShot(True)
+        timeout.timeout.connect(probe.kill)
+        timeout.start(1500)
+        probe.start(sys.executable, ["-m", "media_center.input.text_target", str(x), str(y)])
+
     def open_shortcut_menu(self):
         if self.controller.desktop is None:
             return
@@ -2912,6 +2944,8 @@ class MainWindow(QMainWindow):
             self.shortcut_menu.closed.connect(self.shortcut_closed)
             self.shortcut_menu.typed.connect(self.external_text.send)
             self.shortcut_menu.keyboard_opened.connect(lambda: setattr(self.controller, 'keyboard_active', True))
+            self.shortcut_menu.keyboard_opened.connect(lambda: self.desktop_hotkey.set_escape_active(True))
+            self.shortcut_menu.keyboard_closed.connect(lambda: self.desktop_hotkey.set_escape_active(False))
         if self.shortcut_menu.isVisible():
             self.shortcut_menu.close_panel()
             return
@@ -2924,6 +2958,7 @@ class MainWindow(QMainWindow):
         self.shortcut_menu.show_menu(self.screen())
 
     def shortcut_closed(self):
+        self.desktop_hotkey.set_escape_active(False)
         self.controller.keyboard_active = False
         self.controller.shortcut_open = False
         self.controller.direction = (0, 0)
@@ -2936,6 +2971,27 @@ class MainWindow(QMainWindow):
             self.desktop_hint.setWindowOpacity(.5)
             self.desktop_hint.show()
             self.raise_return_hint()
+
+    def _close_external_keyboard(self):
+        if self.shortcut_menu is not None and self.shortcut_menu.isVisible() and self.shortcut_menu.in_keyboard:
+            self.shortcut_menu.close_panel()
+
+    def _controller_text_focus(self, _old, focused):
+        if focused is not self.keyboard_auto_skip:
+            self.keyboard_auto_skip = None
+        if not isinstance(focused, QLineEdit) or not self.isAncestorOf(focused):
+            return
+        if self.last_input != "controller" or self.controller.keyboard_active:
+            return
+        if self.keyboard_overlay is not None and self.keyboard_overlay.isAncestorOf(focused):
+            return
+        QTimer.singleShot(0, lambda target=focused: self._open_focused_text(target))
+
+    def _open_focused_text(self, target):
+        if (QApplication.focusWidget() is target and target is not self.keyboard_auto_skip
+                and self.last_input == "controller" and not self.controller.keyboard_active):
+            self.open_text_keyboard(target.text(), target.placeholderText() or target.accessibleName() or "Escribir",
+                                    target.setText)
 
     def shortcut_return(self):
         process = self.kiosk_process
@@ -2990,6 +3046,7 @@ class MainWindow(QMainWindow):
         self.keyboard_overlay.close_overlay()
         focus, self.keyboard_previous_focus = self.keyboard_previous_focus, None
         if focus is not None:
+            self.keyboard_auto_skip = focus
             focus.setFocus(Qt.FocusReason.OtherFocusReason)
         if callbacks:
             callback = callbacks[0 if accepted else 1]
@@ -3505,8 +3562,37 @@ class MainWindow(QMainWindow):
 
     def open_volume_configurator(self) -> None:
         import sys
-        self.open_desktop_application(lambda: self.service.launch(
-            [sys.executable, "-m", "media_center.tools.volume_configurator"], wait=True))
+        if getattr(self, "volume_process", None) is not None:
+            return
+        self.volume_backdrop = QWidget()
+        self.volume_backdrop.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.volume_backdrop.setStyleSheet("background: #0b0e14;")
+        self.volume_backdrop.showFullScreen()
+        self.volume_backdrop.raise_()
+        self.controller.release()
+        self.volume_process = QProcess(self)
+        self.volume_process.finished.connect(self._volume_configurator_finished)
+        self.volume_process.errorOccurred.connect(self._volume_configurator_error)
+        self.volume_process.start(sys.executable, ["-m", "media_center.tools.volume_configurator"])
+
+    def _volume_configurator_error(self, error) -> None:
+        if error == QProcess.ProcessError.FailedToStart:
+            self._volume_configurator_finished()
+            self.show_error("No se pudo abrir Volumen de automontaje.")
+
+    def _volume_configurator_finished(self, *_args) -> None:
+        process = getattr(self, "volume_process", None)
+        if process is None:
+            return
+        self.volume_process = None
+        process.deleteLater()
+        self.volume_backdrop.close()
+        self.volume_backdrop.deleteLater()
+        self.volume_backdrop = None
+        self.open_options()
+        self.raise_()
+        self.activateWindow()
+        self.controller.acquire()
 
     def open_tile_manager(self) -> None:
         if hasattr(self, "quick_menu"):
