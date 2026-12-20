@@ -1,5 +1,7 @@
 # Whale Media GUI
 
+![Whale Media GUI](src/media_center/assets/whale-logo.png)
+
 [English](README.md) | [Español](README.es.md)
 
 A fullscreen media center interface for Debian and XFCE, written in Python and PySide6. It supports keyboard, mouse and Xbox controller navigation.

@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     QEasingCurve, QEvent, QProcess, QPoint, QRectF, QPropertyAnimation, QSettings, Qt,
     QTimer, QVariantAnimation, Signal,
 )
-from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QRadialGradient, QPainterPath
+from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QRadialGradient, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QListWidget, QMenu, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
@@ -878,7 +878,9 @@ class ThemeOptionsDialog(QDialog):
         self.volume_option.clicked.connect(lambda: self.activate_option(5))
         self.language_option = MediaCard("◎", "Idioma", "Selecciona el idioma de la interfaz")
         self.language_option.clicked.connect(lambda: self.activate_option(6))
-        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.background_option, self.volume_option, self.language_option]
+        self.about_option = MediaCard("◉", "Acerca de", "Información de Whale Media GUI")
+        self.about_option.clicked.connect(lambda: self.activate_option(7))
+        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.background_option, self.volume_option, self.language_option, self.about_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -950,6 +952,20 @@ class ThemeOptionsDialog(QDialog):
         self.language_list.itemClicked.connect(lambda _: self.apply_language())
         language_layout.addWidget(self.language_list, 1)
         self.pages.addWidget(self.language_page)
+        self.about_page = QWidget()
+        about_layout = QVBoxLayout(self.about_page)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(str(Path(__file__).resolve().parents[1] / "assets/whale-logo.png")).scaled(
+            180, 180, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        about_layout.addWidget(logo)
+        about_title = QLabel("Whale Media GUI")
+        about_title.setObjectName("title")
+        about_layout.addWidget(about_title)
+        for line in ("Versión: 0.0.1b", "Creador: JVal-gh", "Licencia: GPLv3",
+                     "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
+            about_layout.addWidget(QLabel(line))
+        about_layout.addStretch(1)
+        self.pages.addWidget(self.about_page)
         self.build_storage_page()
         self.build_mapping_page()
         self.clock_timer = QTimer(self)
@@ -1123,6 +1139,8 @@ class ThemeOptionsDialog(QDialog):
         self._update_theme_description()
 
     def move_focus(self, dx: int, dy: int) -> None:
+        if self.pages.currentWidget() is self.about_page:
+            return
         if self.pages.currentWidget() is self.language_page:
             row = self.language_list.currentRow()
             self.language_list.setCurrentRow(max(0, min(1, row + (dy or dx))))
@@ -1150,7 +1168,7 @@ class ThemeOptionsDialog(QDialog):
             if dy:
                 row = max(0, min(1, row + (1 if dy > 0 else -1)))
             if dx:
-                col = max(0, min(3 if row == 0 else 2, col + (1 if dx > 0 else -1)))
+                col = max(0, min(3, col + (1 if dx > 0 else -1)))
             self.options_index = min(len(self.option_tiles) - 1, row * 4 + col)
             self._focus_option()
             return
@@ -1160,6 +1178,9 @@ class ThemeOptionsDialog(QDialog):
             self.theme_list.setCurrentRow(row)
 
     def activate_focused(self) -> None:
+        if self.pages.currentWidget() is self.about_page:
+            self.go_back()
+            return
         if self.pages.currentWidget() is self.language_page:
             self.apply_language()
             return
@@ -1202,6 +1223,8 @@ class ThemeOptionsDialog(QDialog):
         elif index == 6:
             self.pages.setCurrentWidget(self.language_page)
             self.language_list.setFocus()
+        elif index == 7:
+            self.pages.setCurrentWidget(self.about_page)
         else:
             self.pages.setCurrentWidget(self.background_page)
             self.background_page.modes.setFocus()
@@ -1211,7 +1234,7 @@ class ThemeOptionsDialog(QDialog):
             tile.set_focused(index == self.options_index)
 
     def go_back(self) -> None:
-        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page):
+        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.about_page):
             self.pages.setCurrentWidget(self.options_page)
         else:
             self.close()

@@ -7,6 +7,12 @@ EN = dict(line.split("|", 1) for line in """
 Opciones|Options
 Temas|Themes
 Idioma|Language
+Acerca de|About
+Información de Whale Media GUI|Whale Media GUI information
+Versión: 0.0.1b|Version: 0.0.1b
+Creador: JVal-gh|Creator: JVal-gh
+Licencia: GPLv3|License: GPLv3
+Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd|Dependencies: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd
 Español|Spanish
 Inglés|English
 Selecciona el idioma de la interfaz|Choose the interface language
