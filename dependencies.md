@@ -8,7 +8,7 @@ Run `bash install.sh` from the checkout as the intended desktop user with sudo a
 
 The installer adds Blueman with its standard XFCE autostart, enables Bluetooth, starts OBEX and sets up Bluetooth audio for PulseAudio or PipeWire. It installs Firefox ESR and, unless given `--without-moonlight`, adds Flathub and Moonlight for this user if needed. Pair devices through Bluetooth. A new login may be needed for desktop applets and audio.
 
-Use `--jellyfin-url http://server:8096` on first install to replace the localhost default. Jellyfin and the streaming host are external services. Repeat the command to update Whale. Existing user configuration, saved tiles and volume installations are preserved. The launcher uses `~/.local/share/whale-media-gui/current`. The previous build is linked as `previous`. Automount stays dormant on a new installation until the user applies a volume in Options.
+Jellyfin is not part of a new installation. Add it later as a custom tile if desired. Repeat the command to update Whale. Existing user configuration, saved tiles and volume installations are preserved. The launcher uses `~/.local/share/whale-media-gui/current`. The previous build is linked as `previous`. Automount stays dormant on a new installation until the user applies a volume in Options.
 
 ## Manual setup
 
@@ -38,6 +38,10 @@ PYTHONPATH=src /usr/bin/python3 -m media_center --config config/defaults.toml
 If using a virtual environment, create it with `--system-site-packages` to access the Debian D-Bus, GI and evdev modules. PySide6 can also be installed from the project's Python dependencies.
 
 ## Optional integrations
+
+### Experimental Qt Quick carousel
+
+To test the accelerated carousel, install `python3-pyside6.qtquickwidgets` and its Debian dependencies. In **Options → Interface**, enable **Experimental Qt Quick carousel** and restart Whale. Uncheck it and restart to restore the normal carousel. The setting is off on new installs. `WHALE_QUICK_CAROUSEL=1` can override it for one launch. The experiment keeps the existing tile selection, order, controller navigation and launch logic, and replaces only the ribbon drawing.
 
 ### OpenGL acceleration
 
@@ -93,11 +97,13 @@ systemctl --user status whale-controller-monitor.service
 
 ## Español
 
+Para probar el carrusel experimental con Qt Quick, instala `python3-pyside6.qtquickwidgets` y sus dependencias de Debian. Marca **Opciones → Interfaz → Carrusel Qt Quick experimental** y reinicia Whale. Desmarca la casilla y reinicia para volver al carrusel habitual. El ajuste está desactivado en instalaciones nuevas. `WHALE_QUICK_CAROUSEL=1` permite activarlo solo para un arranque. El experimento reutiliza la selección, el orden, la navegación con mando y la apertura de tiles, cambiando solo el dibujo de la cinta.
+
 Ejecuta `bash install.sh` desde el proyecto en Debian 13 con XFCE/X11, conexión a Internet y una cuenta con sudo y systemd de usuario. Para simular solo APT con los índices locales usa `bash install.sh --dry-run`. El script contiene la lista completa de paquetes.
 
 Configura Blueman con su autoarranque habitual, BlueZ, OBEX, audio Bluetooth, Firefox ESR, el monitor Xbox y Moonlight desde Flathub. Usa `--without-moonlight` para omitir Flatpak. Puede hacer falta volver a iniciar sesión para el audio y el icono de Blueman. Empareja el mando desde Bluetooth. La regla udev da acceso a mandos Xbox en la sesión local activa. Una sesión exclusivamente VNC puede necesitar permisos adicionales.
 
-La opción `--jellyfin-url http://servidor:8096` sustituye localhost en la primera instalación. El servidor Jellyfin y el equipo que transmite a Moonlight se configuran aparte. Al repetir la instalación se conservan los ajustes, los tiles y el automontaje existente. En una instalación nueva el monitor de volúmenes espera hasta que apliques un volumen desde Opciones. La aplicación queda en `~/.local/share/whale-media-gui/current` y la compilación anterior en `previous`.
+Jellyfin no forma parte de una instalación nueva. Puedes añadirlo después como tile personalizado. Al repetir la instalación se conservan los ajustes, los tiles y el automontaje existente. En una instalación nueva el monitor de volúmenes espera hasta que apliques un volumen desde Opciones. La aplicación queda en `~/.local/share/whale-media-gui/current` y la compilación anterior en `previous`.
 
 Para acelerar las partículas, instala los módulos del apartado [OpenGL](#opengl-acceleration). Whale comprueba la pantalla al arrancar y activa la composición de ventanas por GPU cuando detecta OpenGL por hardware. Qt sigue pintando los controles convencionales en CPU. Sin los módulos opcionales, las partículas también se dibujan en CPU. Para desactivarlo, desmarca **Opciones → Interfaz → Aceleración por hardware** y reinicia Whale. Si tienes problemas al arrancar, usa `WHALE_DISABLE_GPU=1`.
 

@@ -8,6 +8,7 @@ Opciones|Options
 Temas|Themes
 Idioma|Language
 Interfaz|Interface
+Carrusel Qt Quick experimental|Experimental Qt Quick carousel
 Aceleración por hardware|Hardware acceleration
 Los cambios se aplicarán al reiniciar Whale.|Changes take effect when Whale restarts.
 CPU (OpenGL no disponible)|CPU (OpenGL unavailable)

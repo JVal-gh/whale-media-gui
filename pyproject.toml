@@ -19,4 +19,4 @@ media-center-ui = "media_center.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-media_center = ["assets/*", "input/*.json", "ui/*.toml", "ui/theme/*.qss"]
+media_center = ["assets/*", "input/*.json", "ui/*.toml", "ui/*.qml", "ui/theme/*.qss"]

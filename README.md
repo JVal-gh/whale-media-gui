@@ -25,7 +25,7 @@ From the project directory in a Debian 13 XFCE/X11 terminal, run as your desktop
 bash install.sh
 ```
 
-Open **Whale Media GUI** from Applications or the desktop. The installer sets up Blueman, BlueZ, the Xbox monitor, OpenGL, Firefox ESR and Moonlight. It prepares the automount helper without choosing a disk. Use `bash install.sh --dry-run` to simulate APT, `--without-moonlight` to skip Flatpak or `--jellyfin-url http://server:8096` to specify your existing server on first install. See [dependencies.md](dependencies.md) for details.
+Open **Whale Media GUI** from Applications or the desktop. The installer sets up Blueman, BlueZ, the Xbox monitor, OpenGL, Firefox ESR and Moonlight. It prepares the automount helper without choosing a disk. Use `bash install.sh --dry-run` to simulate APT or `--without-moonlight` to skip Flatpak. Jellyfin can be added later with the tile manager. See [dependencies.md](dependencies.md) for details.
 
 ## Manual setup
 

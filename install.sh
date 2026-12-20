@@ -5,13 +5,11 @@ cd -- "$(dirname -- "$0")"
 fail() { echo "Whale: $*" >&2; exit 1; }
 moonlight=yes
 dry=no
-url=http://localhost:8096
 while (($#)); do
     case "$1" in
         --dry-run) dry=yes ;;
         --without-moonlight) moonlight=no ;;
-        --jellyfin-url) shift; url=${1:?Indica la URL de Jellyfin} ;;
-        -h|--help) echo "bash install.sh [--dry-run] [--without-moonlight] [--jellyfin-url URL]"; exit 0 ;;
+        -h|--help) echo "bash install.sh [--dry-run] [--without-moonlight]"; exit 0 ;;
         *) fail "Opción desconocida: $1" ;;
     esac
     shift
@@ -19,7 +17,6 @@ done
 ((EUID != 0)) || fail "Ejecuta bash install.sh como usuario, sin sudo."
 . /etc/os-release
 [[ $ID == debian && $VERSION_ID == 13 ]] || fail "Este instalador está preparado para Debian 13."
-[[ $url =~ ^https?://[^[:space:]]+$ ]] || fail "URL de Jellyfin no válida."
 app="$HOME/.local/share/whale-media-gui"
 config="$HOME/.config/media-center-ui/defaults.toml"
 unit=whale-controller-monitor.service
@@ -28,6 +25,7 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 packages=(
     python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets
     python3-pyside6.qtsvg python3-pyside6.qtopengl python3-pyside6.qtopenglwidgets
+    python3-pyside6.qtquickwidgets
     python3-evdev python3-dbus python3-gi gir1.2-glib-2.0 qt6-qpa-plugins
     blueman bluez bluez-obexd upower pulseaudio-utils dbus-user-session
     libx11-6 libxtst6 libxfixes3 x11-utils iproute2 util-linux xdg-utils xdg-user-dirs
@@ -88,13 +86,12 @@ stage=$(mktemp -d "$app/build.XXXXXXXX")
 mkdir "$stage/src"
 tar -C src --exclude=__pycache__ --exclude=_qt_gl -cf - media_center | tar -C "$stage/src" -xf -
 if [[ ! -e $config ]]; then
-    /usr/bin/python3 - "$url" "$config" <<'PY'
-import json, sys, tomllib
+    /usr/bin/python3 - "$config" <<'PY'
+import sys, tomllib
 from pathlib import Path
 text = Path("config/defaults.toml").read_text()
-text = text.replace('"http://localhost:8096"', json.dumps(sys.argv[1], ensure_ascii=False))
 tomllib.loads(text)
-with open(sys.argv[2], "x") as f:
+with open(sys.argv[1], "x") as f:
     f.write(text)
 PY
 fi

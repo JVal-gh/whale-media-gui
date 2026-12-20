@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 import getpass
 import json
+import os
 from pathlib import Path
 import tomllib
 import re
@@ -294,7 +295,6 @@ class ThemeTile(QFrame):
 
 DEFAULT_APP_ITEMS = (
     ("◉", "Moonlight", "Conéctate a tu PC gaming", True),
-    ("brand:jellyfin", "Jellyfin", "Películas y series", False),
     ("⌁", "Bluetooth", "Mando y dispositivos", False),
     ("▣", "Ver escritorio", "Ver el escritorio de XFCE", False),
 )
@@ -309,8 +309,6 @@ def load_tile_catalog(config) -> list[dict]:
     import shlex
     def normalize(items):
         for item in items:
-            if item["type"] == "builtin" and item["value"] == "desktop":
-                item["icon"] = "▣"
             if item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin"):
                 name = item["value"]
                 argv = config["apps"]["moonlight"] if name == "moonlight" else ["xdg-open", config["apps"]["jellyfin_url"]]
@@ -334,7 +332,7 @@ def load_tile_catalog(config) -> list[dict]:
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return normalize([{"id": f"builtin-{i}", "icon": icon, "name": name, "description": desc,
-             "type": "builtin", "value": ("moonlight", "jellyfin", "bluetooth", "desktop")[i]}
+             "type": "builtin", "value": ("moonlight", "bluetooth", "desktop")[i]}
             for i, (icon, name, desc, _hero) in enumerate(DEFAULT_APP_ITEMS)])
 
 
@@ -577,6 +575,49 @@ class CarouselHomePage(QWidget):
             "QScrollArea#appRibbon, QWidget#ribbonViewport, QWidget#appRibbonContent "
             "{ background: transparent; border: 0px; }")
         layout.addWidget(self.scroll, 0, Qt.AlignmentFlag.AlignTop)
+        self.quick_ribbon = None
+        quick_setting = QSettings("MediaCenter", "MediaCenterUI").value("carousel/quick", False, type=bool)
+        if os.environ.get("WHALE_QUICK_CAROUSEL", "1" if quick_setting else "0") == "1":
+            try:
+                from PySide6.QtQuickWidgets import QQuickWidget
+                from PySide6.QtCore import QUrl
+                from PySide6.QtQuick import QQuickImageProvider
+                from .accent import tile_icon, tint_icon
+                from PySide6.QtGui import QIcon
+
+                class TileIconProvider(QQuickImageProvider):
+                    def __init__(provider_self):
+                        super().__init__(QQuickImageProvider.Image)
+
+                    def requestImage(provider_self, icon_id, size, requested_size):
+                        index = int(icon_id.split("?")[0])
+                        icon, name, *_ = APP_ITEMS[index]
+                        if name.casefold() == "bluetooth":
+                            image = tint_icon(QIcon(str(Path(__file__).resolve().parents[1] / "assets/bluetooth.svg"))).pixmap(40, 40).toImage()
+                        else:
+                            image = tile_icon("" if icon.startswith("brand:") else icon,
+                                              icon if icon.startswith("brand:") else None).pixmap(40, 40).toImage()
+                        size.setWidth(image.width())
+                        size.setHeight(image.height())
+                        return image
+                view = QQuickWidget()
+                view.engine().addImageProvider("tileicons", TileIconProvider())
+                view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+                view.setAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop)
+                view.setClearColor(Qt.GlobalColor.transparent)
+                view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
+                view.setSource(QUrl.fromLocalFile(str(Path(__file__).with_name("quick_carousel.qml"))))
+                if view.status() != QQuickWidget.Status.Ready:
+                    raise RuntimeError("; ".join(map(str, view.errors())))
+                view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                view.rootObject().activate.connect(lambda index: self.select_app(self.tile_app_indices[index]))
+                view.rootObject().move.connect(self.move_selection)
+                view.rootObject().reorder.connect(self.toggle_reorder)
+                self.quick_ribbon = view
+                layout.addWidget(view, 0, Qt.AlignmentFlag.AlignTop)
+                self.scroll.hide()
+            except (ImportError, RuntimeError) as exc:
+                print(f"Qt Quick carousel unavailable: {exc}", flush=True)
         layout.addStretch(1)
         self.hint = QLabel()
         self.hint.setObjectName("hint")
@@ -645,23 +686,26 @@ class CarouselHomePage(QWidget):
         _, name, desc, _ = APP_ITEMS[app_index]
         self.detail_title.setText(name)
         self.detail_text.setText(desc)
-        for index, tile in enumerate(self.tiles):
-            focused = index == self.selected
-            tile.setProperty("focused", focused)
-            tile.setProperty("hero", focused)
-            tile.set_reorder_highlight(focused and self.reordering)
-            tile.style().unpolish(tile)
-            tile.style().polish(tile)
-            tile.update()
+        if self.quick_ribbon is None:
+            for index, tile in enumerate(self.tiles):
+                focused = index == self.selected
+                tile.setProperty("focused", focused)
+                tile.setProperty("hero", focused)
+                tile.set_reorder_highlight(focused and self.reordering)
+                tile.style().unpolish(tile)
+                tile.style().polish(tile)
+                tile.update()
         self.hint.setText(
             "◀ ▶ / CAMBIAR POSICIÓN   ·   X / E / TERMINAR   ·   B / GUARDAR"
             if self.reordering else
             "◀ ▶ / MOVER LA CINTA   ·   A / ABRIR   ·   X / E / REORDENAR   ·   B / INICIO"
         )
-        if animate_sizes:
-            self._animate_tile_sizes()
-        else:
-            self._size_tiles()
+        self._sync_quick_ribbon()
+        if self.quick_ribbon is None:
+            if animate_sizes:
+                self._animate_tile_sizes()
+            else:
+                self._size_tiles()
 
     def move_selection(self, amount: int) -> None:
         if not amount:
@@ -675,7 +719,8 @@ class CarouselHomePage(QWidget):
         else:
             self.selected = target
         self._update_selected(animate_sizes=True)
-        self._scroll_to_selected(True)
+        if self.quick_ribbon is None:
+            self._scroll_to_selected(True)
 
     def select_dragged_item(self, scroll_value: int) -> None:
         stride = max(1, round(STANDARD_TILE_SIZE[0] * self.scale) + self.ribbon_layout.spacing())
@@ -697,6 +742,23 @@ class CarouselHomePage(QWidget):
         self.ribbon_layout.addWidget(self.end_spacer)
         self.selected = target
 
+    def _sync_quick_ribbon(self):
+        if self.quick_ribbon is None:
+            return
+        root = self.quick_ribbon.rootObject()
+        cards = [{"icon": APP_ITEMS[i][0], "appIndex": i, "name": APP_ITEMS[i][1],
+                  "description": APP_ITEMS[i][2]} for i in self.tile_app_indices]
+        accent = accent_color()
+        if getattr(self, "_quick_cards", None) != cards or getattr(self, "_quick_accent", None) != accent:
+            root.setProperty("cards", cards)
+            root.setProperty("iconRevision", root.property("iconRevision") + 1)
+            root.setProperty("accent", QColor(accent))
+            root.setProperty("activeFill", accent_tint("#344968", accent))
+            self._quick_cards, self._quick_accent = cards, accent
+        root.setProperty("selected", self.selected)
+        root.setProperty("reordering", self.reordering)
+        root.setProperty("scaleFactor", self.scale)
+
     def toggle_reorder(self) -> None:
         self.reordering = not self.reordering
         self._update_selected(animate_sizes=True)
@@ -709,12 +771,14 @@ class CarouselHomePage(QWidget):
             if self.reordering:
                 self.toggle_reorder()
             else:
-                self._size_tiles()
+                if self.quick_ribbon is None:
+                    self._size_tiles()
                 self.activate_selected()
             return
         self.selected = target
         self._update_selected()
-        self._scroll_to_selected(True)
+        if self.quick_ribbon is None:
+            self._scroll_to_selected(True)
 
     def _scroll_to_selected(self, animate: bool) -> None:
         if not self.tiles:
@@ -761,6 +825,9 @@ class CarouselHomePage(QWidget):
         self._size_tiles()
         self._sync_ribbon_geometry()
         self.scroll.setFixedHeight(px(330))
+        if self.quick_ribbon is not None:
+            self.quick_ribbon.setFixedHeight(px(330))
+            self._sync_quick_ribbon()
         QTimer.singleShot(0, lambda: self._scroll_to_selected(False))
 
     def selected_tile_size(self):
@@ -959,6 +1026,7 @@ class ThemeOptionsDialog(QDialog):
         """)
         self.setStyleSheet(self.base_stylesheet)
         self.scale = parent._scale or 1.0
+        self._applied_scale = None
         self.layout_config = parent.layout_config
         self.outer_layout = QVBoxLayout(self)
         self.outer_layout.setContentsMargins(*(max(1, round(v * self.scale)) for v in (64, 44, 64, 34)))
@@ -1110,6 +1178,11 @@ class ThemeOptionsDialog(QDialog):
         self.graphics_check.setChecked(requested())
         self.graphics_check.clicked.connect(self.toggle_graphics)
         interface_layout.addWidget(self.graphics_check, 0, Qt.AlignmentFlag.AlignLeft)
+        self.quick_check = QCheckBox("Carrusel Qt Quick experimental")
+        self.quick_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.quick_check.setChecked(QSettings("MediaCenter", "MediaCenterUI").value("carousel/quick", False, type=bool))
+        self.quick_check.clicked.connect(self.toggle_quick_carousel)
+        interface_layout.addWidget(self.quick_check, 0, Qt.AlignmentFlag.AlignLeft)
         self.graphics_status = QLabel(QApplication.instance().property("renderer") or "CPU")
         self.graphics_status.setObjectName("subtitle")
         interface_layout.addWidget(self.graphics_status)
@@ -1141,9 +1214,9 @@ class ThemeOptionsDialog(QDialog):
         self.palette_frame = QFrame()
         self.palette_frame.setObjectName("accentPaletteFrame")
         self.palette_frame.setStyleSheet("QFrame#accentPaletteFrame { background: white; border: 0px; }")
-        grid = QGridLayout(self.palette_frame)
-        grid.setContentsMargins(3, 3, 3, 3)
-        grid.setSpacing(2)
+        self.palette_grid = QGridLayout(self.palette_frame)
+        self.palette_grid.setContentsMargins(3, 3, 3, 3)
+        self.palette_grid.setSpacing(2)
         self.swatches = []
         from PySide6.QtGui import QColor
         self.color_columns = 24
@@ -1155,15 +1228,6 @@ class ThemeOptionsDialog(QDialog):
             QColor.fromHsv(hue % 360, round(255 * (1 - max(0, row - 7) / 9)),
                            round(55 + 200 * min(row, 7) / 7) if row <= 7 else 255).name()
             for row in range(self.color_rows - 1) for hue in hues)
-        for i, color in enumerate(self.swatch_colors):
-            button = ColorSwatch(color)
-            button.setFixedSize(26, 26)
-            button.setToolTip(color.upper())
-            button.pressed.connect(lambda index=i: setattr(self, "color_focus", index))
-            button.installEventFilter(self)
-            button.clicked.connect(lambda checked=False, index=i: self.confirm_swatch(index))
-            grid.addWidget(button, i // self.color_columns, i % self.color_columns)
-            self.swatches.append(button)
         palette_block, palette_layout = self.make_color_block()
         palette_layout.addWidget(self.palette_frame)
         color_body.addWidget(palette_block, 0, Qt.AlignmentFlag.AlignTop)
@@ -1409,7 +1473,11 @@ class ThemeOptionsDialog(QDialog):
         self.theme_description.setText(f"{theme[1]}  ·  {theme[2]}")
 
     def _apply_scale(self, scale: float) -> None:
-        self.scale = max(0.75, min(2.0, scale))
+        scale = max(0.75, min(2.0, scale))
+        if self._applied_scale is not None and abs(scale - self._applied_scale) < 0.001:
+            return
+        self.scale = scale
+        self._applied_scale = scale
         px = lambda value: max(1, round(value * self.scale))
         self.setStyleSheet(re.sub(
             r"(-?\d+(?:\.\d+)?)px",
@@ -1490,6 +1558,10 @@ class ThemeOptionsDialog(QDialog):
             if dy > 0 and self.interface_index < len(self.interface_tiles):
                 self.interface_column = self.interface_index
                 self.interface_index = len(self.interface_tiles)
+            elif dy > 0 and self.interface_index == len(self.interface_tiles):
+                self.interface_index += 1
+            elif dy < 0 and self.interface_index == len(self.interface_tiles) + 1:
+                self.interface_index -= 1
             elif dy < 0 and self.interface_index == len(self.interface_tiles):
                 self.interface_index = self.interface_column
             elif dx and self.interface_index < len(self.interface_tiles):
@@ -1638,6 +1710,10 @@ class ThemeOptionsDialog(QDialog):
         self.graphics_check.style().unpolish(self.graphics_check)
         self.graphics_check.style().polish(self.graphics_check)
         self.graphics_check.update()
+        self.quick_check.setProperty("chosen", self.interface_index == len(self.interface_tiles) + 1)
+        self.quick_check.style().unpolish(self.quick_check)
+        self.quick_check.style().polish(self.quick_check)
+        self.quick_check.update()
         if self.pages.currentWidget() is self.interface_page:
             self.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -1648,7 +1724,17 @@ class ThemeOptionsDialog(QDialog):
         self.interface_index = len(self.interface_tiles)
         self._focus_interface()
 
+    def toggle_quick_carousel(self, enabled):
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("carousel/quick", enabled)
+        settings.sync()
+        self.interface_index = len(self.interface_tiles) + 1
+        self._focus_interface()
+
     def open_interface_choice(self, index):
+        if index == len(self.interface_tiles) + 1:
+            self.quick_check.click()
+            return
         if index == len(self.interface_tiles):
             self.graphics_check.click()
             return
@@ -1661,11 +1747,26 @@ class ThemeOptionsDialog(QDialog):
             self.pages.setCurrentWidget(self.background_page)
             self.background_page.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
+            self._ensure_color_swatches()
             self.pages.setCurrentWidget(self.color_page)
             self.color_block = 0
             self.color_editing = False
             self._focus_color_block()
             self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _ensure_color_swatches(self):
+        if self.swatches:
+            return
+        px = max(1, round(26 * self.scale))
+        for i, color in enumerate(self.swatch_colors):
+            button = ColorSwatch(color)
+            button.setFixedSize(px, px)
+            button.setToolTip(color.upper())
+            button.pressed.connect(lambda index=i: setattr(self, "color_focus", index))
+            button.installEventFilter(self)
+            button.clicked.connect(lambda checked=False, index=i: self.confirm_swatch(index))
+            self.palette_grid.addWidget(button, i // self.color_columns, i % self.color_columns)
+            self.swatches.append(button)
 
     def make_color_block(self, horizontal=False):
         frame = QFrame()
@@ -3011,6 +3112,9 @@ class MainWindow(QMainWindow):
         return width
 
     def eventFilter(self, watched, event):
+        if (isinstance(watched, QDialog) and self.isAncestorOf(watched)
+                and event.type() in (QEvent.Type.Show, QEvent.Type.Hide)):
+            QTimer.singleShot(0, self._update_quick_ribbon_visibility)
         if hasattr(self, "settings_button") and hasattr(self, "carousel_page"):
             classic = (self.settings_button, self.close_button, self.logout_button)
             carousel = (self.carousel_page.settings, self.carousel_page.close_ui, self.carousel_page.logout)
@@ -3038,6 +3142,14 @@ class MainWindow(QMainWindow):
             if hasattr(self, "last_input"):
                 self.set_input_mode("keyboard")
         return super().eventFilter(watched, event)
+
+    def _update_quick_ribbon_visibility(self):
+        if not hasattr(self, "carousel_page"):
+            return
+        ribbon = self.carousel_page.quick_ribbon
+        if ribbon is None:
+            return
+        ribbon.setVisible(not any(dialog.isVisible() for dialog in self.findChildren(QDialog)))
 
     def _header_contains_cursor(self, buttons):
         pos = QCursor.pos()
