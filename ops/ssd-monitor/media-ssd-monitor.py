@@ -7,9 +7,14 @@ import subprocess
 import time
 from pathlib import Path
 
-DEVICE = "/dev/disk/by-uuid/6A88719A56C6B987"
-MOUNT = "/mnt/media"
-UNIT = "mnt-media.mount"
+CONFIG = Path("/etc/media-ssd-monitor.json")
+settings = json.loads(CONFIG.read_text()) if CONFIG.exists() else {
+    "uuid": "6A88719A56C6B987", "mountpoint": "/mnt/media"}
+DEVICE = "/dev/disk/by-uuid/" + settings["uuid"]
+MOUNT = settings["mountpoint"]
+UNIT = subprocess.check_output(
+    ["/usr/bin/systemd-escape", "--path", "--suffix=mount", MOUNT],
+    text=True).strip()
 STATUS = Path("/run/media-ssd-monitor/status.json")
 
 
@@ -58,6 +63,12 @@ def publish(state, device, mount, detail=""):
 
 def probe():
     try:
+        filesystem = subprocess.run(
+            ["/usr/sbin/blkid", "-s", "TYPE", "-o", "value", DEVICE],
+            capture_output=True, text=True, timeout=5, check=False,
+        ).stdout.strip()
+        if filesystem not in ("ntfs", "ntfs3"):
+            return 0
         result = subprocess.run(
             ["/usr/bin/ntfs-3g.probe", "--readwrite", DEVICE],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -88,7 +99,7 @@ def main():
             if mount and last_device and mount["device"] == last_device and now >= next_attempt:
                 command("stop", "--no-block", UNIT)
                 next_attempt = now + 5
-        elif mount and mount["device"] == device and mount["filesystem"] in ("ntfs3", "fuseblk"):
+        elif mount and mount["device"] == device and mount["filesystem"] != "autofs":
             state = "mounted"
             last_device = device
             next_attempt = 0
@@ -113,7 +124,7 @@ def main():
                 active = result.stdout.strip() if result else ""
                 if active == "failed":
                     state = "mount_failed"
-                    detail = "Falló el montaje. Consulta journalctl -u mnt-media.mount."
+                    detail = f"Falló el montaje. Consulta journalctl -u {UNIT}."
             if state in ("waiting_for_mount", "mount_failed") and now >= next_attempt:
                 result = command("show", "-p", "ActiveState", "--value", UNIT)
                 active = result.stdout.strip() if result else ""

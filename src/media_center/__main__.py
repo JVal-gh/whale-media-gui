@@ -9,6 +9,7 @@ from PySide6.QtGui import QFont, QFontDatabase
 from .config import load_config
 from .ui.main_window import MainWindow
 from .ui.rounded_controls import RoundedControls
+from .i18n import InterfaceLanguage
 
 
 def main() -> int:
@@ -19,6 +20,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Media Center UI")
     app.setStyle("Fusion")
+    app.interface_language = InterfaceLanguage(app)
     app.rounded_controls = RoundedControls(app)
     app.installEventFilter(app.rounded_controls)
     # One application font, including standalone floating windows.

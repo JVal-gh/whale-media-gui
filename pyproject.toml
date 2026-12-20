@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-center-ui"
-version = "0.1.0"
-description = "Interfaz multimedia a pantalla completa para Debian y XFCE"
+version = "0.0.1b0"
+description = "Fullscreen media center interface for Debian and XFCE"
 requires-python = ">=3.11"
 dependencies = ["PySide6>=6.6"]
 
@@ -17,3 +17,6 @@ media-center-ui = "media_center.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+media_center = ["assets/*", "input/*.json", "ui/*.toml", "ui/theme/*.qss"]

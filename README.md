@@ -1,45 +1,67 @@
-# Media Center UI
+# Whale Media GUI
 
-Interfaz de salón a pantalla completa para Debian + XFCE, escrita en Python y PySide6. Este prototipo no modifica XFCE, LightDM, Bluetooth ni los autostarts existentes.
+[Español](README.es.md) · English
 
-## Escalado de pantalla
+A fullscreen media center interface for Debian and XFCE, written in Python and PySide6. It supports keyboard, mouse and Xbox controller navigation.
 
-La interfaz escala automáticamente a partir del tamaño de su ventana, tomando 1920×1080 como base: aproximadamente 1× a 1080p, 1,33× a 1440p y 2× a 4K. El escalado ajusta tipografía, márgenes y tarjetas y se recalcula al cambiar el tamaño de pantalla o ventana.
+## Display scaling
 
-## Temas
+The interface scales typography, margins and cards with the window size, using 1920×1080 as its base. Scaling is recalculated when the display or window size changes.
 
-El selector presenta **Classic**, que conserva la pantalla principal original, y **Carrusel**, una pantalla alternativa con selección de foco fijo y cinta horizontal animada. La elección se guarda para los siguientes arranques.
+## Themes
 
-## Requisitos
+**Classic** preserves the original layout. **Carrusel** uses a fixed selection position and an animated horizontal ribbon. The selected theme is saved between launches.
 
-- Python 3.11 o posterior
+## Requirements
+
+- Python 3.11 or newer
 - PySide6
-- python3-evdev (para capturar el mando Xbox en exclusiva)
+- python3-evdev for exclusive Xbox controller access
+- Debian and XFCE for the supported desktop integration
 
-En Debian se recomienda instalar las dependencias con el gestor del sistema o crear un entorno virtual. Por ejemplo, si los paquetes están disponibles:
+On Debian, install the available system packages:
 
 ```bash
 sudo apt install python3-pyside6.qtwidgets python3-evdev
 ```
 
-Arranque desde el directorio del proyecto:
+## Run
 
-```bash
-PYTHONPATH=src python3 -m media_center
-```
-
-Pulsa `F11` para alternar pantalla completa y `Esc` para volver a la tarjeta inicial. El mando admite cruceta/stick, A para activar y B para volver. La aplicación captura el dispositivo Xbox en exclusiva con `EVIOCGRAB`, así XFCE no recibe a la vez sus botones. Al abrir Moonlight, la captura se libera para que el cliente pueda usar el mando; se recupera al volver al menú. Si no puede obtener acceso exclusivo, la interfaz muestra el motivo y sigue disponible con teclado y ratón.
-
-## Configuración
-
-Edita `config/defaults.toml` y pasa su ruta como argumento:
+From the project directory:
 
 ```bash
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 ```
 
-Los comandos y direcciones son configurables. Jellyfin se abre con `xdg-open`; el navegador y la forma de mostrarlo a pantalla completa dependen de la configuración de Debian. Moonlight se lanza como proceso y, cuando termina, la interfaz vuelve al menú. Reiniciar y apagar ejecutan `systemctl` mediante `sudo -n`, sin diálogo de confirmación ni solicitud de contraseña; para ello se requiere una regla sudoers limitada a esas dos acciones.
+Use F11 to toggle fullscreen and Esc to return to the main menu. The controller supports the D-pad and stick for navigation, A to select and B to go back. Exclusive input is released when launching Moonlight and reacquired on return.
 
-## Integración futura
+## Configuration
 
-La integración con el autostart de XFCE queda deliberadamente fuera de este prototipo. Moonlight y el script de emparejamiento Xbox existentes deben revisarse antes de decidir cómo coordinarlos con la nueva pantalla principal.
+Edit `config/defaults.toml` to configure application commands and URLs. Jellyfin opens in the configured browser. Shutdown and reboot require an appropriately restricted sudoers rule when configured with `sudo -n`.
+
+## SSD monitor
+
+The independent systemd monitor is located in `ops/ssd-monitor/`. The current installer targets a specific NTFS UUID and mount point. Review these settings before installing it on another machine.
+
+The standalone configuration editor can discover volumes, export JSON
+and apply settings through an administrator helper:
+
+```bash
+python3 tools/ssd-configurator.py
+```
+
+For an existing monitor installation, install the updated monitor with
+`sudo bash ops/ssd-monitor/update.sh` and the helper with
+`sudo install -o root -g root -m 755 ops/ssd-monitor/configure.py /usr/local/libexec/media-ssd-configure`.
+The helper updates the matching fstab entry and restarts the monitor. Unmount
+the previous volume before changing it. Backups of fstab are retained.
+The original installer targets the original SSD. Review UID/GID 1000 in the
+helper for other users. Exporting JSON alone does not change the system.
+
+## System integration
+
+The application does not replace Debian, XFCE, LightDM or BlueZ. Review existing autostart entries before enabling automatic launch.
+
+## License
+
+The project is distributed under GPLv3. Third-party assets retain their respective licenses and trademarks. Asset sources are listed in `src/media_center/assets/brand-sources.txt`.

@@ -382,7 +382,7 @@ class CarouselHomePage(QWidget):
         self.close_ui.setObjectName("logoutButton")
         self.close_ui.setText("×")
         self.close_ui.setToolTip("Cerrar Media Center")
-        self.close_ui.clicked.connect(lambda: self.window().close())
+        self.close_ui.clicked.connect(lambda: self.window().request_power_action("close"))
         header.addWidget(brand)
         header.addStretch(1)
         header.addWidget(self.clock)
@@ -874,7 +874,11 @@ class ThemeOptionsDialog(QDialog):
         self.mapping_option = MediaCard("✥", "Mapeo", "Consultar controles de escritorio")
         self.background_option = MediaCard("◉", "Fondo", "Personaliza el fondo de la interfaz")
         self.background_option.clicked.connect(lambda: self.activate_option(4))
-        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.background_option]
+        self.volume_option = MediaCard("▣", "Volumen de automontaje", "Configura el montaje automático")
+        self.volume_option.clicked.connect(lambda: self.activate_option(5))
+        self.language_option = MediaCard("◎", "Idioma", "Selecciona el idioma de la interfaz")
+        self.language_option.clicked.connect(lambda: self.activate_option(6))
+        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.background_option, self.volume_option, self.language_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -932,6 +936,20 @@ class ThemeOptionsDialog(QDialog):
         self.theme_status.setObjectName("themeStatus")
         theme_layout.addWidget(self.theme_status)
         self.pages.addWidget(self.theme_page)
+        self.language_page = QWidget()
+        language_layout = QVBoxLayout(self.language_page)
+        language_layout.setContentsMargins(0, 0, 0, 0)
+        language_title = QLabel("Idioma")
+        language_title.setObjectName("title")
+        language_layout.addWidget(language_title)
+        language_layout.addWidget(QLabel("Selecciona el idioma de la interfaz"))
+        self.language_list = QListWidget()
+        self.language_list.addItems(["Español", "Inglés"])
+        language = QSettings("MediaCenter", "MediaCenterUI").value("language", "es")
+        self.language_list.setCurrentRow(1 if language == "en" else 0)
+        self.language_list.itemClicked.connect(lambda _: self.apply_language())
+        language_layout.addWidget(self.language_list, 1)
+        self.pages.addWidget(self.language_page)
         self.build_storage_page()
         self.build_mapping_page()
         self.clock_timer = QTimer(self)
@@ -1105,6 +1123,10 @@ class ThemeOptionsDialog(QDialog):
         self._update_theme_description()
 
     def move_focus(self, dx: int, dy: int) -> None:
+        if self.pages.currentWidget() is self.language_page:
+            row = self.language_list.currentRow()
+            self.language_list.setCurrentRow(max(0, min(1, row + (dy or dx))))
+            return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.move_focus(dx, dy)
             return
@@ -1124,14 +1146,12 @@ class ThemeOptionsDialog(QDialog):
             self.focus_storage()
             return
         if self.pages.currentWidget() is self.options_page:
+            row, col = divmod(self.options_index, 4)
             if dy:
-                if dy > 0 and self.options_index < 4:
-                    self._options_column = self.options_index
-                    self.options_index = 4
-                elif dy < 0 and self.options_index == 4:
-                    self.options_index = getattr(self, "_options_column", 0)
-            elif dx and self.options_index < 4:
-                self.options_index = max(0, min(3, self.options_index + (1 if dx > 0 else -1)))
+                row = max(0, min(1, row + (1 if dy > 0 else -1)))
+            if dx:
+                col = max(0, min(3 if row == 0 else 2, col + (1 if dx > 0 else -1)))
+            self.options_index = min(len(self.option_tiles) - 1, row * 4 + col)
             self._focus_option()
             return
         direction = dy if dy else dx
@@ -1140,6 +1160,9 @@ class ThemeOptionsDialog(QDialog):
             self.theme_list.setCurrentRow(row)
 
     def activate_focused(self) -> None:
+        if self.pages.currentWidget() is self.language_page:
+            self.apply_language()
+            return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.activate()
             return
@@ -1173,6 +1196,12 @@ class ThemeOptionsDialog(QDialog):
             self.open_storage()
         elif index == 3:
             self.open_mapping()
+        elif index == 5:
+            self.close()
+            QTimer.singleShot(0, self.parent().open_volume_configurator)
+        elif index == 6:
+            self.pages.setCurrentWidget(self.language_page)
+            self.language_list.setFocus()
         else:
             self.pages.setCurrentWidget(self.background_page)
             self.background_page.modes.setFocus()
@@ -1182,10 +1211,17 @@ class ThemeOptionsDialog(QDialog):
             tile.set_focused(index == self.options_index)
 
     def go_back(self) -> None:
-        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page):
+        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page):
             self.pages.setCurrentWidget(self.options_page)
         else:
             self.close()
+
+    def apply_language(self) -> None:
+        language = "en" if self.language_list.currentRow() == 1 else "es"
+        QSettings("MediaCenter", "MediaCenterUI").setValue("language", language)
+        import os
+        import sys
+        QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
 
     def keyPressEvent(self, event) -> None:
         keymap = {
@@ -1221,7 +1257,9 @@ class PowerConfirmationDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(80, 60, 80, 60)
         outer.addStretch(1)
-        title = QLabel("¿Quieres reiniciar el equipo?" if action == "reboot" else "¿Quieres apagar el equipo?")
+        questions = {"reboot": "¿Quieres reiniciar el equipo?", "poweroff": "¿Quieres apagar el equipo?",
+                     "close": "¿Quieres cerrar Media Center?", "logout": "¿Quieres cerrar la sesión?"}
+        title = QLabel(questions[action])
         title.setObjectName("powerQuestion")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         detail = QLabel("Se cerrará la sesión actual.")
@@ -1233,7 +1271,8 @@ class PowerConfirmationDialog(QDialog):
         row = QHBoxLayout()
         row.addStretch(1)
         cancel = QPushButton("Cancelar")
-        confirm = QPushButton("Reiniciar" if action == "reboot" else "Apagar")
+        confirm = QPushButton({"reboot": "Reiniciar", "poweroff": "Apagar",
+                               "close": "Cerrar", "logout": "Cerrar sesión"}[action])
         for button in (cancel, confirm):
             button.setObjectName("powerChoice")
             self.choices.append(button)
@@ -1459,7 +1498,7 @@ class MainWindow(QMainWindow):
         self.close_button.setText("×")
         self.close_button.setObjectName("logoutButton")
         self.close_button.setToolTip("Cerrar Media Center")
-        self.close_button.clicked.connect(self.close)
+        self.close_button.clicked.connect(lambda: self.request_power_action("close"))
         controls = QVBoxLayout()
         controls.setSpacing(6)
         controls.addWidget(self.settings_button)
@@ -1832,6 +1871,12 @@ class MainWindow(QMainWindow):
             self.options_dialog.move_focus(dx, dy)
             return
         if self.active_theme == "carousel":
+            if (dx > 0 and not (self.carousel_options_focused or self.carousel_close_focused
+                                or self.carousel_logout_focused)
+                    and self.carousel_page.selected == len(self.carousel_page.tiles) - 1):
+                self.carousel_options_focused = True
+                self._focus_card()
+                return
             if dx < 0 and (self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused):
                 self.carousel_options_focused = False
                 self.carousel_close_focused = False
@@ -1870,7 +1915,10 @@ class MainWindow(QMainWindow):
             if dy < 0:
                 self.focus_index = len(self.cards) if self.focus_index < len(self.cards) else max(len(self.cards), self.focus_index - 1)
             else:
-                self.focus_index = min(len(self.cards) + 2, self.focus_index + 1) if self.focus_index >= len(self.cards) else len(self.cards)
+                if self.focus_index == len(self.cards) + 2:
+                    self.focus_index = max(0, len(self.cards) - 1)
+                else:
+                    self.focus_index = self.focus_index + 1 if self.focus_index >= len(self.cards) else len(self.cards)
         self._focus_card()
 
     def activate_focused(self) -> None:
@@ -1905,7 +1953,7 @@ class MainWindow(QMainWindow):
             if self.carousel_options_focused:
                 self.open_quick_menu()
             elif self.carousel_close_focused:
-                self.close()
+                self.request_power_action("close")
             elif self.carousel_logout_focused:
                 self.logout_to_lightdm()
             else:
@@ -1915,7 +1963,7 @@ class MainWindow(QMainWindow):
             self.open_quick_menu()
             return
         if self.focus_index == len(self.cards) + 1:
-            self.close()
+            self.request_power_action("close")
             return
         if self.focus_index == len(self.cards) + 2:
             self.logout_to_lightdm()
@@ -2183,6 +2231,16 @@ class MainWindow(QMainWindow):
         return width
 
     def eventFilter(self, watched, event):
+        if hasattr(self, "settings_button") and hasattr(self, "carousel_page"):
+            controls = (self.settings_button, self.close_button, self.logout_button,
+                        self.carousel_page.settings, self.carousel_page.close_ui,
+                        self.carousel_page.logout, self.carousel_page.scroll)
+            if watched in controls and event.type() == QEvent.Type.KeyPress:
+                directions = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+                              Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+                if event.key() in directions:
+                    self.move_focus(*directions[event.key()])
+                    return True
         if event.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress) and event.spontaneous():
             if hasattr(self, "last_input"):
                 self.set_input_mode("keyboard")
@@ -2310,8 +2368,22 @@ class MainWindow(QMainWindow):
         self.options_dialog.setFocus()
 
     def logout_to_lightdm(self) -> None:
+        self.request_power_action("logout")
+
+    def perform_confirmed_action(self, action: str) -> None:
+        if action == "close":
+            self._close_confirmed = True
+            self.close()
+        elif action == "logout":
+            self._close_confirmed = True
+            self._perform_logout()
+        else:
+            self.service.system_action(action)
+
+    def _perform_logout(self) -> None:
         self.controller.release()
         self.service.launch(["xfce4-session-logout", "--logout", "--fast"])
+        QTimer.singleShot(5000, lambda: setattr(self, "_close_confirmed", False))
 
     def open_quick_menu(self) -> None:
         if self.options_dialog is not None and self.options_dialog.isVisible():
@@ -2356,6 +2428,11 @@ class MainWindow(QMainWindow):
         if actions:
             self.quick_menu.setActiveAction(actions[0])
 
+    def open_volume_configurator(self) -> None:
+        import sys
+        self.open_desktop_application(lambda: self.service.launch(
+            [sys.executable, "-m", "media_center.tools.volume_configurator"], wait=True))
+
     def open_tile_manager(self) -> None:
         if hasattr(self, "quick_menu"):
             self.quick_menu.close()
@@ -2382,13 +2459,19 @@ class MainWindow(QMainWindow):
     def request_power_action(self, action: str) -> None:
         if self.power_dialog is None:
             self.power_dialog = PowerConfirmationDialog(action, self)
-            self.power_dialog.confirmed.connect(self.service.system_action)
+            self.power_dialog.confirmed.connect(self.perform_confirmed_action)
         else:
             self.power_dialog.action = action
-            self.power_dialog.choices[1].setText("Reiniciar" if action == "reboot" else "Apagar")
+            self.power_dialog.choices[1].setText({
+                "reboot": "Reiniciar", "poweroff": "Apagar",
+                "close": "Cerrar", "logout": "Cerrar sesión",
+            }[action])
             title = self.power_dialog.findChild(QLabel, "powerQuestion")
             if title is not None:
-                title.setText("¿Quieres reiniciar el equipo?" if action == "reboot" else "¿Quieres apagar el equipo?")
+                title.setText({
+                    "reboot": "¿Quieres reiniciar el equipo?", "poweroff": "¿Quieres apagar el equipo?",
+                    "close": "¿Quieres cerrar Media Center?", "logout": "¿Quieres cerrar la sesión?",
+                }[action])
         self.power_dialog.selected = 0
         self.power_dialog._focus_choice()
         self.power_dialog.setGeometry(self.centralWidget().geometry())
@@ -2497,6 +2580,10 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
+        if not getattr(self, "_close_confirmed", False):
+            event.ignore()
+            QTimer.singleShot(0, lambda: self.request_power_action("close"))
+            return
         if self.shortcut_menu is not None:
             self.shortcut_menu.close()
         self.external_text.restore()
