@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.4
+
+### English
+
+- Add an optional Qt Quick carousel with hardware accelerated rendering. Keep the existing carousel available from Options → Interface.
+- Match the new carousel's bottom alignment, transparency, tile icons, selection behavior and accent color to the main interface.
+- Create the accent color grid only when opened, reducing the first Options opening delay.
+- Include Qt Quick in the Debian installer and package the QML resource. New installations no longer include a Jellyfin tile; it can be added in the tile manager.
+
+### Español
+
+- Añade un carrusel Qt Quick opcional con renderizado acelerado. El carrusel anterior sigue disponible desde Opciones → Interfaz.
+- Ajusta la alineación inferior, la transparencia, los iconos, la selección y el color de acento del carrusel nuevo al resto de la interfaz.
+- Crea la cuadrícula de colores solo al abrirla para reducir la demora inicial de Opciones.
+- Incluye Qt Quick en el instalador de Debian y empaqueta el recurso QML. Las instalaciones nuevas ya no incluyen un tile de Jellyfin; se puede añadir desde el gestor de tiles.
+
 ## v0.0.3
 
 ### English

@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-[Version 0.0.3](CHANGELOG.md#v003) includes a Debian installer and optional OpenGL acceleration under **Options → Interface**.
+[Version 0.0.4](CHANGELOG.md#v004) adds an optional Qt Quick carousel under **Options → Interface**, with matching accent colors and faster first opening of Options.
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 

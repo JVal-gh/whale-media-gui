@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión 0.0.3](CHANGELOG.md#v003) incluye un instalador para Debian y aceleración OpenGL configurable desde **Opciones → Interfaz**.
+La [versión 0.0.4](CHANGELOG.md#v004) añade un carrusel Qt Quick opcional en **Opciones → Interfaz**, con color de acento coherente y apertura inicial de Opciones más rápida.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
