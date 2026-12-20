@@ -1,0 +1,3 @@
+Portainer icon: https://portainer-io-assets.sfo2.cdn.digitaloceanspaces.com/logos/portainer.png
+Jellyfin icon: https://github.com/jellyfin/jellyfin-ux/blob/master/branding/SVG/icon-transparent.svg
+Light variants are recolored for the Media Center interface.

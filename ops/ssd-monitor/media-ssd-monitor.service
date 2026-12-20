@@ -1,0 +1,17 @@
+[Unit]
+Description=Monitor del SSD externo MEDIA
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/media-ssd-monitor.py
+Restart=always
+RestartSec=5
+RuntimeDirectory=media-ssd-monitor
+RuntimeDirectoryMode=0755
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

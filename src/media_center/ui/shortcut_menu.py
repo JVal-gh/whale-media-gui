@@ -1,0 +1,205 @@
+from PySide6.QtCore import Qt, Signal, QObject, QTimer, QMimeData, QByteArray
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+from PySide6.QtGui import QPainter, QRadialGradient, QColor, QPen
+from PySide6.QtCore import QRectF
+from .battery_indicator import BatteryIndicator
+from .text_keyboard import TextKeyboard
+
+
+class ExternalKeyboard(TextKeyboard):
+    typed = Signal(str)
+
+    def __init__(self, scale=1):
+        super().__init__(scale=scale)
+        self.text.hide()
+
+    def press_key(self, key):
+        if key == "Borrar":
+            self.typed.emit("BackSpace")
+        elif key in ("Aceptar", "Cancelar", "Mayús", "Símbolos", "Letras", "Más", "Anterior"):
+            super().press_key(key)
+        else:
+            self.typed.emit(" " if key == "Espacio" else key)
+            if self.upper and not self.symbols:
+                self.upper = False
+                self.rebuild()
+
+
+class ShortcutMenu(QWidget):
+    return_requested = Signal()
+    closed = Signal()
+    typed = Signal(str)
+    keyboard_opened = Signal()
+
+    def __init__(self, scale=1):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
+                         Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.X11BypassWindowManagerHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setObjectName("shortcutMenu")
+        self.setStyleSheet("""
+
+            QPushButton#shortcutChoice { background: rgba(57,68,84,163); color: #eef1f7;
+                border: 2px solid #39465b; border-radius: 10px; padding: 10px 14px; font-size: 16px; }
+            QPushButton#shortcutChoice[selected="true"] { background: #344968; border-color: #91adff; }
+            QLabel#shortcutTitle { color: #eef1f7; font-size: 17px; font-weight: 600; }
+        """)
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(16, 16, 16, 16)
+        self.title = QLabel("Media Center")
+        self.title.setObjectName("shortcutTitle")
+        self.header = QWidget()
+        header_layout = QHBoxLayout(self.header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.addWidget(self.title)
+        header_layout.addStretch(1)
+        self.battery = BatteryIndicator()
+        header_layout.addWidget(self.battery)
+        self.layout.addWidget(self.header)
+        self.buttons = []
+        for label, action in (("Volver a Media Center", self.request_return),
+                              ("Abrir teclado", self.open_keyboard)):
+            button = QPushButton(label)
+            button.setObjectName("shortcutChoice")
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.clicked.connect(action)
+            self.layout.addWidget(button)
+            self.buttons.append(button)
+        self.keyboard = ExternalKeyboard(scale)
+        self.layout.addWidget(self.keyboard)
+        self.keyboard.typed.connect(self.typed.emit)
+        self.keyboard.accepted.connect(lambda _: self.close_panel())
+        self.keyboard.cancelled.connect(self.close_panel)
+        self.index = 0
+        self.in_keyboard = False
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        gradient = QRadialGradient(rect.topLeft() + rect.center() * 0.15, max(rect.width(), rect.height()) * 1.2)
+        gradient.setColorAt(0, QColor(53, 70, 98, 166))
+        gradient.setColorAt(0.45, QColor(32, 43, 61, 166))
+        gradient.setColorAt(1, QColor(17, 23, 34, 166))
+        painter.setBrush(QColor(25, 33, 46, 255) if self.in_keyboard else QColor(57, 68, 84, 163))
+        painter.setPen(QPen(QColor("#536585"), 1))
+        painter.drawRoundedRect(rect, 16, 16)
+        painter.end()
+
+    def show_menu(self, screen):
+        self.layout.setContentsMargins(16, 16, 16, 16)
+        self.screen_area = screen.availableGeometry()
+        self.in_keyboard = False
+        self.index = 0
+        self.keyboard.hide()
+        self.header.show()
+        for b in self.buttons:
+            b.show()
+        self.mark()
+        self.position()
+        self.show()
+        self.raise_()
+
+    def position(self):
+        area = self.screen_area
+        if self.in_keyboard:
+            width = round(area.width() * .82)
+            self.resize(width, min(round(area.height() * .65), self.sizeHint().height()))
+            self.move(area.center().x() - self.width()//2, area.bottom() - self.height() - 24)
+        else:
+            self.adjustSize()
+            self.resize(max(320, self.width()), self.height())
+            self.move(area.right() - self.width() - 20, area.bottom() - self.height() - 20)
+
+    def open_keyboard(self):
+        self.layout.setContentsMargins(16, 8, 16, 16)
+        self.in_keyboard = True
+        self.keyboard_opened.emit()
+        self.header.hide()
+        for b in self.buttons:
+            b.hide()
+        self.keyboard.show()
+        self.keyboard.begin("", "Teclado")
+        self.position()
+        self.raise_()
+
+    def mark(self):
+        for i, button in enumerate(self.buttons):
+            button.setProperty("selected", i == self.index)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def move_focus(self, dx, dy):
+        if self.in_keyboard:
+            self.keyboard.move_focus(dx, dy)
+        else:
+            self.index = max(0, min(1, self.index + (dy or dx)))
+            self.mark()
+
+    def activate_focused(self):
+        if self.in_keyboard:
+            self.keyboard.activate_focused()
+        else:
+            self.buttons[self.index].click()
+
+    def close_panel(self):
+        self.hide()
+        self.closed.emit()
+
+    def request_return(self):
+        self.close_panel()
+        self.return_requested.emit()
+
+
+class ExternalTextSender(QObject):
+    """Paste Unicode into the focused external application without taking focus."""
+
+    def __init__(self, desktop_provider, parent=None):
+        super().__init__(parent)
+        self.desktop_provider = desktop_provider
+        self.queue = []
+        self.saved = None
+        self.last = None
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.send_next)
+        self.restore_timer = QTimer(self)
+        self.restore_timer.setSingleShot(True)
+        self.restore_timer.timeout.connect(self.restore)
+
+    def send(self, value):
+        self.queue.append(value)
+        if not self.timer.isActive():
+            self.send_next()
+
+    def send_next(self):
+        desktop = self.desktop_provider()
+        if not self.queue or not desktop:
+            self.queue.clear()
+            return
+        value = self.queue.pop(0)
+        if value == "BackSpace":
+            desktop.key("BackSpace")
+        else:
+            clipboard = QApplication.clipboard()
+            if self.saved is None:
+                mime = clipboard.mimeData()
+                self.saved = {fmt: bytes(mime.data(fmt)) for fmt in mime.formats()} if mime else {}
+            clipboard.setText(value)
+            self.last = value
+            desktop.paste()
+            self.restore_timer.start(700)
+        self.timer.start(80)
+
+    def restore(self):
+        if self.saved is None:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard.text() == self.last:
+            mime = QMimeData()
+            for fmt, data in self.saved.items():
+                mime.setData(fmt, QByteArray(data))
+            clipboard.setMimeData(mime)
+        self.saved = self.last = None

@@ -1,0 +1,15 @@
+outer_spacing = 26
+section_spacing = 22
+card_spacing = 18
+header_height = 114
+
+[scale_base]
+width = 1920
+height = 1080
+
+[margins]
+left = 64
+top = 44
+right = 64
+bottom = 34
+

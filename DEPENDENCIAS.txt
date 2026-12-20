@@ -1,0 +1,50 @@
+MEDIA CENTER UI — Debian 13
+
+Base de la interfaz (Python del sistema)
+  python3
+  python3-pyside6.qtcore
+  python3-pyside6.qtgui
+  python3-pyside6.qtwidgets
+  python3-evdev
+
+Sesión gráfica y control X11
+  xfce4
+  lightdm
+  libx11-6
+  libxtst6
+  libxfixes3
+  x11-utils (xprop, detección de ventanas externas)
+
+Integración de aplicaciones y sistema
+  xdg-utils (xdg-open)
+  xfce4-settings (ajustes del sistema)
+  xfce4-session (cierre de sesión)
+  systemd (systemctl)
+  sudo (solo si los comandos de energía configurados lo utilizan)
+  flatpak y com.moonlight_stream.Moonlight (Moonlight)
+  Navegador web para Jellyfin
+
+Bluetooth
+  bluez
+  blueman (gestión y agente de emparejamiento)
+  python3-dbus
+  python3-gi
+  bluez-obexd (transferencia de archivos por Bluetooth)
+  pulseaudio-utils (pactl, selección de perfil de audio)
+
+Requisitos de funcionamiento
+  Sesión X11 con DISPLAY y autorización XAUTHORITY.
+  Acceso de lectura a /dev/input/event* del mando mediante permisos adecuados.
+  Agente Bluetooth disponible para emparejar.
+  Autorización de apagado y reinicio según config/defaults.toml.
+  Conectividad con Sunshine y Jellyfin según la configuración.
+
+Comprobación de paquetes Debian
+  dpkg-query -W python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-evdev libx11-6 libxtst6 libxfixes3 x11-utils python3-dbus python3-gi bluez blueman
+
+Arranque desde la raíz del proyecto
+  PYTHONPATH=src /usr/bin/python3 -m media_center --config config/defaults.toml
+
+Los módulos json, tomllib, ctypes, pathlib y subprocess forman parte de Python.
+Docker, Jellyfin, Sunshine, Portainer y Cockpit son servicios externos opcionales.
+No se requiere Steam.

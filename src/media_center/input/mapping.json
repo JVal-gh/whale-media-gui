@@ -1,0 +1,12 @@
+[
+  {"control":"Stick izquierdo","action":"pointer","description":"Mover ratón"},
+  {"control":"Stick derecho","action":"scroll","description":"Desplazarse"},
+  {"control":"Cruceta","action":"arrows","description":"Flechas"},
+  {"control":"A","code":"BTN_SOUTH","action":"click","description":"Clic izquierdo"},
+  {"control":"B","code":"BTN_EAST","action":"right_click","description":"Clic derecho"},
+  {"control":"X","code":"BTN_NORTH","action":"enter","description":"Enter"},
+  {"control":"Y","code":"BTN_WEST","action":"keyboard","description":"Teclado en pantalla"},
+  {"control":"LB","code":"BTN_TL","action":"previous","description":"Campo anterior"},
+  {"control":"RB","code":"BTN_TR","action":"next","description":"Campo siguiente"},
+  {"control":"View + Menu","codes":["BTN_SELECT","BTN_START"],"action":"return","description":"Regresar al Media Center"}
+]

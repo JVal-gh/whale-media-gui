@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import argparse
+import sys
+
+from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QFont, QFontDatabase
+
+from .config import load_config
+from .ui.main_window import MainWindow
+from .ui.rounded_controls import RoundedControls
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Interfaz multimedia a pantalla completa")
+    parser.add_argument("--config", help="Ruta de configuración TOML")
+    args = parser.parse_args()
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("Media Center UI")
+    app.setStyle("Fusion")
+    app.rounded_controls = RoundedControls(app)
+    app.installEventFilter(app.rounded_controls)
+    # One application font, including standalone floating windows.
+    family = "DejaVu Sans" if "DejaVu Sans" in QFontDatabase.families() else QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
+    app.setFont(QFont(family))
+    window = MainWindow(load_config(args.config))
+    if window.config["ui"].get("fullscreen", True):
+        window.showFullScreen()
+    else:
+        window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
