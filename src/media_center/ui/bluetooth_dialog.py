@@ -5,6 +5,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QLabel, QListWidget, QPushButton, QHBoxLayout, QVBoxLayout, QStackedWidget, QLineEdit
 import dbus
 from ..services.bluetooth import BluetoothService, Rejected
+from .accent import themed_stylesheet
+from .transitions import enable_page_fades
 
 
 class BluetoothDialog(QWidget):
@@ -12,11 +14,11 @@ class BluetoothDialog(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setStyleSheet(parent._base_stylesheet + """
+        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
             QListWidget, QPushButton { background: rgba(57,68,84,163); color: #eef1f7;
                 border: 2px solid #536585; border-radius: 10px; padding: 10px; font-size: 19px; }
             QPushButton[focused="true"], QListWidget::item:selected { background: #252f43; border: 2px solid #91adff; }
-        """)
+        """))
         self.service = BluetoothService(self)
         self.service.changed.connect(self.refresh)
         self.service.error.connect(self.status_error)
@@ -25,6 +27,7 @@ class BluetoothDialog(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget()
+        enable_page_fades(self.stack)
         outer.addWidget(self.stack)
         home = QWidget()
         self.stack.addWidget(home)

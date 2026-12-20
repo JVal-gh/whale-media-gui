@@ -7,9 +7,18 @@ EN = dict(line.split("|", 1) for line in """
 Opciones|Options
 Temas|Themes
 Idioma|Language
+Interfaz|Interface
+Temas y color de acento|Themes and accent color
+Color de acento|Accent color
+Azul|Blue
+Cian|Cyan
+Verde|Green
+Violeta|Violet
+Ámbar|Amber
+Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.1b|Version: 0.0.1b
+Versión: 0.0.2b|Version: 0.0.2b
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
 Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd|Dependencies: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd
@@ -19,6 +28,8 @@ Selecciona el idioma de la interfaz|Choose the interface language
 Selecciona la interfaz del centro multimedia|Choose the media center interface
 Personaliza la apariencia del centro multimedia|Customize the media center appearance
 Mando Xbox|Xbox controller
+Mando XBOX|Xbox controller
+Resincronizar o cambiar mando|Reconnect or switch controller
 Resincronizar y refrescar permisos|Reconnect and refresh permissions
 Discos|Disks
 Configura el indicador de espacio|Configure the storage indicator

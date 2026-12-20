@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, Q
                                QPushButton, QLabel, QFrame, QGraphicsOpacityEffect, QSizePolicy)
 import re
 from .controller_symbols import keyboard_shortcuts, button_icon
+from .accent import themed_stylesheet
 
 
 class TextKeyboard(QWidget):
@@ -31,7 +32,7 @@ class TextKeyboard(QWidget):
             QPushButton#keyboardKey[primary="true"] { background: #3756e8; color: white; border-color: #6984ff; }
             QPushButton#keyboardKey[primary="true"][selected="true"] { background: #4567ff; border: 2px solid #b8c9ff; }
         """
-        self.setStyleSheet(re.sub(r"(\d+)px", lambda m: f"{round(int(m.group(1))*scale)}px", style))
+        self.setStyleSheet(re.sub(r"(\d+)px", lambda m: f"{round(int(m.group(1))*scale)}px", themed_stylesheet(style)))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(round(12*scale))
@@ -202,11 +203,11 @@ class KeyboardOverlay(QWidget):
         self.host = host
         self.scale = scale or 1
         self.setObjectName("keyboardOverlay")
-        self.setStyleSheet("""
+        self.setStyleSheet(themed_stylesheet("""
             QWidget#keyboardOverlay { background: rgba(5, 8, 14, 95); }
             QFrame#keyboardPanel { background: #19212e; border: 1px solid #536585;
                 border-radius: 16px; }
-        """)
+        """))
         outer = QVBoxLayout(self)
         outer.setContentsMargins(round(36*self.scale), round(24*self.scale),
                                  round(36*self.scale), round(32*self.scale))

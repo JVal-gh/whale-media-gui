@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QGridLayout, QVBoxLayout, 
                                QScrollArea, QPushButton, QLabel, QLineEdit, QListWidget)
 from .card_icon import card_icon
 from .brand_icons import BRANDS, brand_icon
+from .accent import accent_tint, themed_stylesheet
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 GROUPS = {
@@ -116,7 +117,7 @@ def keyboard_icon():
     pix = QPixmap(28, 22)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
-    painter.setPen(QColor("#c5d5ff"))
+    painter.setPen(accent_tint("#c5d5ff"))
     painter.drawRoundedRect(1, 2, 25, 17, 3, 3)
     for y in (6, 10):
         for x in (5, 9, 13, 17, 21):
@@ -200,10 +201,12 @@ class IconCanvas(QWidget):
                 continue
             active = self.picker.in_grid and i == self.picker.index
             box = QRectF(rect).adjusted(3, 3, -3, -3)
-            painter.setPen(QColor("#91adff" if active else "#39465b"))
-            painter.setBrush(QColor(145, 173, 255, 35) if active else Qt.BrushStyle.NoBrush)
+            painter.setPen(accent_tint("#91adff") if active else QColor("#39465b"))
+            fill = accent_tint("#91adff")
+            fill.setAlpha(35)
+            painter.setBrush(fill if active else Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(box, 8, 8)
-            painter.setPen(QColor("#b8c9ff"))
+            painter.setPen(accent_tint("#b8c9ff"))
             if self.icons[i] in BRANDS:
                 brand_icon(self.icons[i]).paint(painter, box.toRect().adjusted(12, 8, -12, -8), Qt.AlignmentFlag.AlignCenter)
             else:
@@ -228,14 +231,14 @@ class IconPicker(QWidget):
         self.icon_font.setPixelSize(31)
         self.icon_font.setWeight(QFont.Weight.Bold)
         self.setObjectName("iconPicker")
-        self.setStyleSheet("""
+        self.setStyleSheet(themed_stylesheet("""
             QWidget#iconPicker, QScrollArea#iconScroll, QListWidget#iconCategories {
                 background: transparent; border: 1px solid #39465b; border-radius: 8px; }
             QListWidget#iconCategories[chosen="true"], QScrollArea#iconScroll[chosen="true"] {
                 border: 2px solid #91adff; }
             QListWidget#iconCategories::item { padding: 10px; color: #cdd7e8; }
             QListWidget#iconCategories::item:selected { background: #344968; color: white; }
-        """)
+        """))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit()

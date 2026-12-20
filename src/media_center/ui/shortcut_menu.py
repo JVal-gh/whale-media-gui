@@ -4,6 +4,7 @@ from PySide6.QtGui import QPainter, QRadialGradient, QColor, QPen
 from PySide6.QtCore import QRectF
 from .battery_indicator import BatteryIndicator
 from .text_keyboard import TextKeyboard
+from .accent import accent_tint, themed_stylesheet
 
 
 class ExternalKeyboard(TextKeyboard):
@@ -38,13 +39,13 @@ class ShortcutMenu(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("shortcutMenu")
-        self.setStyleSheet("""
+        self.setStyleSheet(themed_stylesheet("""
 
             QPushButton#shortcutChoice { background: rgba(57,68,84,163); color: #eef1f7;
                 border: 2px solid #39465b; border-radius: 10px; padding: 10px 14px; font-size: 16px; }
             QPushButton#shortcutChoice[selected="true"] { background: #344968; border-color: #91adff; }
             QLabel#shortcutTitle { color: #eef1f7; font-size: 17px; font-weight: 600; }
-        """)
+        """))
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(16, 16, 16, 16)
         self.title = QLabel("Media Center")
@@ -80,11 +81,15 @@ class ShortcutMenu(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         gradient = QRadialGradient(rect.topLeft() + rect.center() * 0.15, max(rect.width(), rect.height()) * 1.2)
-        gradient.setColorAt(0, QColor(53, 70, 98, 166))
-        gradient.setColorAt(0.45, QColor(32, 43, 61, 166))
+        top = accent_tint("#354662")
+        middle = accent_tint("#202b3d")
+        top.setAlpha(166)
+        middle.setAlpha(166)
+        gradient.setColorAt(0, top)
+        gradient.setColorAt(0.45, middle)
         gradient.setColorAt(1, QColor(17, 23, 34, 166))
         painter.setBrush(QColor(25, 33, 46, 255) if self.in_keyboard else QColor(57, 68, 84, 163))
-        painter.setPen(QPen(QColor("#536585"), 1))
+        painter.setPen(QPen(accent_tint("#536585"), 1))
         painter.drawRoundedRect(rect, 16, 16)
         painter.end()
 

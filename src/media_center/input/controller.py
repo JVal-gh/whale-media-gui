@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import errno
 import glob
+import json
+import os
+from pathlib import Path
 import time
 from .desktop import DesktopInput
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 
 
 class Controller(QObject):
@@ -39,6 +42,8 @@ class Controller(QObject):
         self.pressed = set()
         self.scan_frames = 0
         self.repeat_frames = 0
+        self.fast_repeat = lambda: False
+        self.resyncing = False
         self.direction = (0, 0)
         self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
         self.missing_module = False
@@ -61,10 +66,23 @@ class Controller(QObject):
         # Debian's python3-evdev may expose list_devices() without the
         # writable parameter. Scan event nodes directly so read-only nodes
         # are still considered; InputDevice handles the actual access check.
-        for path in sorted(glob.glob("/dev/input/event*")):
+        paths = sorted(glob.glob("/dev/input/event*"))
+        preferred_address = str(QSettings("MediaCenter", "MediaCenterUI").value(
+            "controller/address", "")).lower()
+        try:
+            status = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "whale-controller/status.json"
+            monitored = json.loads(status.read_text()).get("controllers", [])
+            preferred = {entry.get("device") for entry in monitored}
+            paths.sort(key=lambda path: (path not in preferred, path))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        for path in paths:
             candidate = None
             try:
                 candidate = self.evdev.InputDevice(path)
+                if preferred_address and (candidate.uniq or "").lower() != preferred_address:
+                    candidate.close()
+                    continue
                 caps = candidate.capabilities(absinfo=False)
                 keys = caps.get(ec.EV_KEY, [])
                 axes = caps.get(ec.EV_ABS, [])
@@ -109,6 +127,8 @@ class Controller(QObject):
         return f"No se pudo capturar el mando Xbox: {exc}"
 
     def acquire(self) -> bool:
+        if self.resyncing:
+            return False
         self.capture_enabled = True
         if self.device is None:
             self._find_xbox()
@@ -185,10 +205,11 @@ class Controller(QObject):
         self.release()
 
     def suspend_for_resync(self) -> None:
-        self.timer.stop()
+        self.resyncing = True
         self._close_device()
 
     def resume_after_resync(self) -> None:
+        self.resyncing = False
         self.scan_frames = 59
         self.timer.start()
 
@@ -208,7 +229,7 @@ class Controller(QObject):
         self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
 
     def poll(self) -> None:
-        if self.missing_module or not self.capture_enabled:
+        if self.missing_module or self.resyncing or not self.capture_enabled:
             return
         if self.device is None:
             self.scan_frames += 1
@@ -335,7 +356,11 @@ class Controller(QObject):
                 self.move.emit(*direction)
         elif direction != (0, 0):
             self.repeat_frames += 1
-            if self.repeat_frames > 20 and self.repeat_frames % 7 == 0:
+            if self.fast_repeat():
+                interval = 2 if self.repeat_frames > 75 else 3
+                if self.repeat_frames > 15 and (self.repeat_frames - 15) % interval == 0:
+                    self.move.emit(*direction)
+            elif self.repeat_frames > 20 and self.repeat_frames % 7 == 0:
                 self.move.emit(*direction)
 
     def close(self) -> None:

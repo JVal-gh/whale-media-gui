@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget, QGridLayout, QStackedWidget
 
 from .section_header import SectionHeader
+from .transitions import enable_page_fades
 
 
 def settings_catalog():
@@ -58,6 +59,7 @@ class SystemSettings(QWidget):
         heading.addWidget(self.subtitle)
         layout.addLayout(heading)
         self.pages = QStackedWidget()
+        enable_page_fades(self.pages)
         layout.addWidget(self.pages, 1)
         self.categories_page = QWidget()
         category_layout = QVBoxLayout(self.categories_page)

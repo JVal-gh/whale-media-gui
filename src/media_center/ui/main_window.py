@@ -9,21 +9,26 @@ import re
 import socket
 import subprocess
 import shutil
+import time
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QProcess, QPoint, QRectF, QPropertyAnimation, QSettings, Qt,
-    QTimer, QVariantAnimation, Signal,
+    QAbstractAnimation, QEasingCurve, QEvent, QProcess, QPoint, QRectF, QPropertyAnimation, QSettings, Qt,
+    QTimer, QVariantAnimation, Signal, QRect, QSize,
 )
 from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QRadialGradient, QPainterPath, QPixmap
+from PySide6.QtGui import QIntValidator, QCursor
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QStyle, QStyleOptionToolButton, QStylePainter,
+    QAbstractButton, QApplication, QCheckBox, QDialog, QFrame, QGridLayout, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QListWidget, QMenu, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
-    QToolButton, QVBoxLayout, QWidget,
+    QToolButton, QVBoxLayout, QWidget, QListWidgetItem, QLineEdit,
 )
 
 from ..input.controller import Controller
+from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
 from ..input.desktop_hotkey import DesktopHotkey
+from .accent import COLORS, accent_color, accent_tint, themed_stylesheet
 from ..input.mapping import load_mapping
 from ..services.applications import ApplicationService
 from ..services.window_watch import WindowWatch
@@ -37,6 +42,39 @@ from .controller_symbols import controller_chord
 from .bluetooth_dialog import BluetoothDialog
 from .text_keyboard import KeyboardOverlay
 from .shortcut_menu import ShortcutMenu, ExternalTextSender
+from .transitions import fade_in_widget, enable_page_fades
+
+
+class HeaderToolButton(QToolButton):
+    """Keep the layout stable while enlarging the active button face."""
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        if not (self.hasFocus() or self.underMouse() or self.property("focused") is True):
+            option.rect = option.rect.adjusted(3, 3, -3, -3)
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
+
+
+class ColorSwatch(QAbstractButton):
+    """Paint the sample directly so the platform button style cannot round it."""
+    def __init__(self, color: str):
+        super().__init__()
+        self.sample_color = QColor(color)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(color.upper())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self.sample_color)
+        if self.hasFocus() or self.property("selected") is True:
+            thickness = 3 if self.hasFocus() else 1
+            painter.setPen(QPen(QColor("#263449"), thickness))
+            painter.drawRect(self.rect().adjusted(2, 2, -2, -2))
+            if self.hasFocus():
+                painter.setPen(QPen(QColor("#ffffff"), 1))
+                painter.drawRect(self.rect().adjusted(4, 4, -4, -4))
+        painter.end()
 
 
 class StorageStatus(QWidget):
@@ -107,6 +145,76 @@ def header_container(layout: QHBoxLayout, height: int) -> QWidget:
     return widget
 
 
+class MarqueeLabel(QLabel):
+    """Keep normal wrapping until text exceeds the space available on a tile."""
+    def __init__(self, text: str, wrap: bool = False):
+        super().__init__(text)
+        self.setWordWrap(wrap)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._started = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self.update)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.fontMetrics().height())
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QSize(0, min(hint.height(), self.fontMetrics().height() * (2 if self.wordWrap() else 1)))
+
+    def setText(self, text):
+        self._started = None
+        super().setText(text)
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        self._started = None
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        metrics = self.fontMetrics()
+        width = self.contentsRect().width()
+        text = self.text()
+        if self.wordWrap():
+            height = metrics.boundingRect(QRect(0, 0, max(1, width), 100000),
+                                           int(Qt.TextFlag.TextWordWrap), text).height()
+            overflow = height > self.contentsRect().height()
+        else:
+            overflow = metrics.horizontalAdvance(text) > width
+        if not overflow or width <= 0:
+            self._timer.stop()
+            self._started = None
+            super().paintEvent(event)
+            return
+        # Scroll the full line in both directions, pausing at each end.
+        distance = max(1, metrics.horizontalAdvance(text) - width)
+        if self._started is None:
+            self._started = time.monotonic()
+        if not self._timer.isActive():
+            self._timer.start()
+        travel = distance / 32.0
+        phase = (time.monotonic() - self._started) % (2 * travel + 2.4)
+        if phase < 1.2:
+            offset = 0
+        elif phase < 1.2 + travel:
+            offset = (phase - 1.2) * 32
+        elif phase < 2.4 + travel:
+            offset = distance
+        else:
+            offset = max(0, distance - (phase - 2.4 - travel) * 32)
+        painter = QPainter(self)
+        painter.setClipRect(self.contentsRect())
+        painter.setFont(self.font())
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        rect = QRectF(self.contentsRect())
+        rect.translate(-offset, 0)
+        rect.setWidth(max(width, metrics.horizontalAdvance(text) + 2))
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                         | int(Qt.TextFlag.TextSingleLine), text)
+        painter.end()
+
+
 class MediaCard(QFrame):
     clicked = Signal()
 
@@ -121,9 +229,9 @@ class MediaCard(QFrame):
         layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(10)
         mark = card_icon(icon, name=title)
-        name = QLabel(title)
+        name = MarqueeLabel(title)
         name.setObjectName("cardTitle")
-        detail = QLabel(description)
+        detail = MarqueeLabel(description, wrap=True)
         detail.setObjectName("cardDescription")
         detail.setWordWrap(True)
         for label in (mark, name, detail):
@@ -165,9 +273,9 @@ class ThemeTile(QFrame):
         layout.setContentsMargins(26, 22, 26, 22)
         self.icon_label = QLabel(icon)
         self.icon_label.setObjectName("cardIcon")
-        self.title_label = QLabel(title)
+        self.title_label = MarqueeLabel(title)
         self.title_label.setObjectName("cardTitle")
-        self.description_label = QLabel(description)
+        self.description_label = MarqueeLabel(description, wrap=True)
         self.description_label.setObjectName("cardDescription")
         self.description_label.setWordWrap(True)
         for label in (self.icon_label, self.title_label, self.description_label):
@@ -326,8 +434,10 @@ class CarouselTile(MediaCard):
 
     def paintEvent(self, event) -> None:
         focused = self.property("focused") is True
-        fill = QColor(52, 73, 104, 210) if focused else QColor(57, 68, 84, 163)
-        outline = QColor("#91adff" if focused else "#667389")
+        fill = accent_tint("#344968") if focused else QColor(57, 68, 84, 163)
+        if focused:
+            fill.setAlpha(210)
+        outline = QColor(accent_color() if focused else "#667389")
         def blend(color, target):
             return QColor(*(round(a + (b-a)*self.gold_amount) for a,b in
                             zip(color.getRgb()[:3], QColor(target).getRgb()[:3])))
@@ -366,19 +476,19 @@ class CarouselHomePage(QWidget):
         brand.setObjectName("eyebrow")
         self.clock = QLabel()
         self.clock.setObjectName("clock")
-        self.settings = QToolButton()
+        self.settings = HeaderToolButton()
         self.settings.setFixedSize(60, 54)
         self.settings.setObjectName("settingsButton")
         self.settings.setText("⚙")
         self.settings.setToolTip("Opciones")
         self.settings.clicked.connect(self.optionsRequested.emit)
-        self.logout = QToolButton()
+        self.logout = HeaderToolButton()
         self.logout.setFixedSize(60, 54)
         self.logout.setObjectName("logoutButton")
         self.logout.setText("⇥")
         self.logout.setToolTip("Cerrar sesión y volver a LightDM")
         self.logout.clicked.connect(lambda: self.logoutRequested.emit())
-        self.close_ui = QToolButton()
+        self.close_ui = HeaderToolButton()
         self.close_ui.setFixedSize(60, 54)
         self.close_ui.setObjectName("logoutButton")
         self.close_ui.setText("×")
@@ -386,10 +496,22 @@ class CarouselHomePage(QWidget):
         self.close_ui.clicked.connect(lambda: self.window().request_power_action("close"))
         header.addWidget(brand)
         header.addStretch(1)
-        header.addWidget(self.clock)
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.clock.setFixedHeight(54)
+        self.header_caption = QLabel()
+        self.header_caption.setObjectName("subtitle")
+        date_group = QVBoxLayout()
+        date_group.setContentsMargins(0, 0, 0, 0)
+        date_group.setSpacing(2)
+        date_group.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.header_caption.setAlignment(Qt.AlignmentFlag.AlignRight)
+        date_group.addWidget(self.clock)
+        date_group.addWidget(self.header_caption)
+        header.addLayout(date_group)
         header.addSpacing(32)
         controls = QVBoxLayout()
         controls.setSpacing(6)
+        controls.setAlignment(Qt.AlignmentFlag.AlignTop)
         controls.addWidget(self.settings)
         controls.addWidget(self.close_ui)
         controls.addWidget(self.logout)
@@ -625,6 +747,7 @@ class CarouselHomePage(QWidget):
         self.header_widget.setFixedHeight(px(max(174, layout_config.get("header_height", 114))))
         for button in (self.settings, self.close_ui, self.logout):
             button.setFixedSize(px(60), px(54))
+        self.clock.setFixedHeight(px(54))
         margins = layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(layout_config.get("outer_spacing", 26)))
@@ -824,12 +947,13 @@ class ThemeOptionsDialog(QDialog):
         self.setWindowTitle("Opciones · Temas")
         self.setObjectName("root")
         self.setWindowFlags(Qt.WindowType.Widget)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAutoFillBackground(False)
-        self.base_stylesheet = parent._base_stylesheet + """
+        self.base_stylesheet = parent._base_stylesheet + themed_stylesheet("""
             QToolButton#backButton, QToolButton#settingsButton { color: #eef1f7; background: rgba(57,68,84,163); border: 2px solid #30394a; border-radius: 14px; padding: 8px 14px; font-size: 20px; }
             QToolButton#backButton:focus, QToolButton#settingsButton[focused="true"] { border: 3px solid #91adff; background: #252f43; }
             QLabel#themeStatus { color: #aab5c7; font-size: 16px; }
-        """
+        """)
         self.setStyleSheet(self.base_stylesheet)
         self.scale = parent._scale or 1.0
         self.layout_config = parent.layout_config
@@ -869,19 +993,17 @@ class ThemeOptionsDialog(QDialog):
         heading.addWidget(title)
         heading.addWidget(subtitle)
         options_layout.addLayout(heading)
-        self.themes_option = MediaCard("◈", "Temas", "Selecciona la interfaz del centro multimedia")
-        self.controller_option = MediaCard("⌁", "Mando Xbox", "Resincronizar y refrescar permisos")
+        self.themes_option = MediaCard("◈", "Interfaz", "Temas y color de acento")
+        self.controller_option = MediaCard("⌁", "Mando XBOX", "Resincronizar o cambiar mando")
         self.storage_option = MediaCard("▣", "Discos", "Configura el indicador de espacio")
         self.mapping_option = MediaCard("✥", "Mapeo", "Consultar controles de escritorio")
-        self.background_option = MediaCard("◉", "Fondo", "Personaliza el fondo de la interfaz")
-        self.background_option.clicked.connect(lambda: self.activate_option(4))
         self.volume_option = MediaCard("▣", "Volumen de automontaje", "Configura el montaje automático")
-        self.volume_option.clicked.connect(lambda: self.activate_option(5))
+        self.volume_option.clicked.connect(lambda: self.activate_option(4))
         self.language_option = MediaCard("◎", "Idioma", "Selecciona el idioma de la interfaz")
-        self.language_option.clicked.connect(lambda: self.activate_option(6))
-        self.about_option = MediaCard("◉", "Acerca de", "Información de Whale Media GUI")
-        self.about_option.clicked.connect(lambda: self.activate_option(7))
-        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.background_option, self.volume_option, self.language_option, self.about_option]
+        self.language_option.clicked.connect(lambda: self.activate_option(5))
+        self.about_option = MediaCard("?", "Acerca de", "Información de Whale Media GUI")
+        self.about_option.clicked.connect(lambda: self.activate_option(6))
+        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.volume_option, self.language_option, self.about_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -953,9 +1075,180 @@ class ThemeOptionsDialog(QDialog):
         self.language_list.itemClicked.connect(lambda _: self.apply_language())
         language_layout.addWidget(self.language_list, 1)
         self.pages.addWidget(self.language_page)
+        self.interface_page = QWidget()
+        interface_layout = QVBoxLayout(self.interface_page)
+        interface_layout.setContentsMargins(0, 0, 0, 0)
+        interface_header = QHBoxLayout()
+        interface_path = QLabel("MEDIA  /  OPCIONES  /  INTERFAZ")
+        interface_path.setObjectName("eyebrow")
+        interface_header.addWidget(interface_path)
+        interface_header.addStretch(1)
+        self.interface_clock = QLabel()
+        self.interface_clock.setObjectName("clock")
+        interface_header.addWidget(self.interface_clock)
+        self.interface_header = header_container(interface_header, 114)
+        interface_layout.addWidget(self.interface_header)
+        interface_title = QLabel("Interfaz")
+        interface_title.setObjectName("title")
+        interface_layout.addWidget(interface_title)
+        self.interface_index = 0
+        self.interface_tiles = [MediaCard("◈", "Temas", "Selecciona el tema de la interfaz"),
+                                MediaCard("◉", "Color de acento", "Personaliza el color de la interfaz"),
+                                MediaCard("◉", "Fondo", "Personaliza el fondo de la interfaz")]
+        interface_row = QHBoxLayout()
+        interface_row.setSpacing(18)
+        for index, tile in enumerate(self.interface_tiles):
+            tile.clicked.connect(lambda checked=False, i=index: self.open_interface_choice(i))
+            interface_row.addWidget(tile)
+        interface_row.addStretch(1)
+        interface_layout.addLayout(interface_row)
+        interface_layout.addStretch(1)
+        self._focus_interface()
+        self.pages.addWidget(self.interface_page)
+        self.color_page = QWidget()
+        color_layout = QVBoxLayout(self.color_page)
+        color_layout.setContentsMargins(0, 0, 0, 0)
+        color_header = QHBoxLayout()
+        color_path = QLabel("MEDIA  /  OPCIONES  /  INTERFAZ  /  COLOR DE ACENTO")
+        color_path.setObjectName("eyebrow")
+        color_header.addWidget(color_path)
+        color_header.addStretch(1)
+        self.color_clock = QLabel()
+        self.color_clock.setObjectName("clock")
+        color_header.addWidget(self.color_clock)
+        self.color_header = header_container(color_header, 114)
+        color_layout.addWidget(self.color_header)
+        color_title = QLabel("Color de acento")
+        color_title.setObjectName("title")
+        color_layout.addWidget(color_title)
+        color_body = QHBoxLayout()
+        color_body.setSpacing(14)
+        self.palette_frame = QFrame()
+        self.palette_frame.setObjectName("accentPaletteFrame")
+        self.palette_frame.setStyleSheet("QFrame#accentPaletteFrame { background: white; border: 0px; }")
+        grid = QGridLayout(self.palette_frame)
+        grid.setContentsMargins(3, 3, 3, 3)
+        grid.setSpacing(2)
+        self.swatches = []
+        from PySide6.QtGui import QColor
+        self.color_columns = 24
+        self.color_rows = 17
+        hues = [195 + 15 * col for col in range(self.color_columns)]
+        self.swatch_colors = [QColor.fromHsv(0, 0, round(255 * (23 - col) / 23)).name()
+                              for col in range(self.color_columns)]
+        self.swatch_colors.extend(
+            QColor.fromHsv(hue % 360, round(255 * (1 - max(0, row - 7) / 9)),
+                           round(55 + 200 * min(row, 7) / 7) if row <= 7 else 255).name()
+            for row in range(self.color_rows - 1) for hue in hues)
+        for i, color in enumerate(self.swatch_colors):
+            button = ColorSwatch(color)
+            button.setFixedSize(26, 26)
+            button.setToolTip(color.upper())
+            button.pressed.connect(lambda index=i: setattr(self, "color_focus", index))
+            button.installEventFilter(self)
+            button.clicked.connect(lambda checked=False, index=i: self.confirm_swatch(index))
+            grid.addWidget(button, i // self.color_columns, i % self.color_columns)
+            self.swatches.append(button)
+        palette_block, palette_layout = self.make_color_block()
+        palette_layout.addWidget(self.palette_frame)
+        color_body.addWidget(palette_block, 0, Qt.AlignmentFlag.AlignTop)
+        fields = QHBoxLayout()
+        fields.setSpacing(8)
+        hex_column = QVBoxLayout()
+        rgb_column = QVBoxLayout()
+        hex_column.setSpacing(4)
+        rgb_column.setSpacing(4)
+        def field_label(text):
+            label = QLabel(text)
+            label.setStyleSheet(f"color: #eef2fa; background: transparent; font-size: {round(18 * self.scale)}px;")
+            return label
+        self.hex_color = QLineEdit()
+        self.hex_color.setPlaceholderText("#RRGGBB")
+        self.hex_color.setFixedWidth(max(110, round(150 * self.scale)))
+        hex_column.addWidget(field_label("HEX"))
+        hex_column.addWidget(self.hex_color)
+        hex_column.addStretch(1)
+        rgb_column.addWidget(field_label("RGB"))
+        self.rgb_colors = []
+        for channel in ("R", "G", "B"):
+            field = QLineEdit()
+            field.setPlaceholderText(channel)
+            field.setAccessibleName(channel)
+            field.setValidator(QIntValidator(0, 255, field))
+            field.setFixedWidth(max(55, round(78 * self.scale)))
+            self.rgb_colors.append(field)
+            channel_row = QHBoxLayout()
+            channel_row.setSpacing(4)
+            channel_row.addWidget(field_label(channel))
+            channel_row.addWidget(field)
+            rgb_column.addLayout(channel_row)
+        rgb_column.addStretch(1)
+        rgb_block, rgb_layout = self.make_color_block()
+        rgb_layout.addLayout(rgb_column)
+        hex_block, hex_layout = self.make_color_block()
+        hex_layout.addLayout(hex_column)
+        fields.addWidget(rgb_block, 0, Qt.AlignmentFlag.AlignTop)
+        fields.addWidget(hex_block, 0, Qt.AlignmentFlag.AlignTop)
+        fields.addStretch(1)
+        color_side = QVBoxLayout()
+        color_side.setSpacing(12)
+        color_side.addLayout(fields)
+        color_body.addLayout(color_side)
+        color_body.addStretch(1)
+        color_layout.addLayout(color_body)
+        self.color_error = QLabel()
+        color_layout.addWidget(self.color_error)
+        self.hex_color.editingFinished.connect(self.sync_hex_color)
+        self.hex_color.textEdited.connect(self.preview_hex_color)
+        for field in self.rgb_colors:
+            field.editingFinished.connect(self.sync_rgb_color)
+            field.textEdited.connect(self.preview_rgb_color)
+        for field in (self.hex_color, *self.rgb_colors):
+            field.installEventFilter(self)
+        self.color_apply = QPushButton("Aceptar")
+        self.color_reset = QPushButton("Restablecer color original")
+        self.color_apply.clicked.connect(self.apply_color)
+        self.color_reset.clicked.connect(self.reset_color)
+        self.color_back = QPushButton("Volver")
+        self.color_back.clicked.connect(self.go_back)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        for button in (self.color_apply, self.color_reset, self.color_back):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        actions_widget = QWidget()
+        actions_widget.setLayout(actions)
+        color_side.addStretch(1)
+        color_side.addWidget(actions_widget)
+        self.color_blocks = [palette_block, rgb_block, hex_block]
+        for control in (self.color_apply, self.color_reset, self.color_back):
+            control.installEventFilter(self)
+        self.color_focus = 0
+        self.last_palette_row = 0
+        self.palette_selected = -1
+        self.color_block = 0
+        self.color_editing = False
+        self.color_snapshot = ""
+        self._focus_color_block()
+        self.set_color_fields(accent_color())
+        color_hint = QLabel("◀ ▶ ▲ ▼ / ELEGIR BLOQUE    ·    A / ENTRAR O FIJAR    ·    B / VOLVER")
+        color_hint.setObjectName("hint")
+        color_layout.addWidget(color_hint)
+        color_layout.addStretch(1)
+        self.pages.addWidget(self.color_page)
         self.about_page = QWidget()
         self.about_page.setStyleSheet("QLabel { color: #ffffff; background: transparent; }")
         about_layout = QVBoxLayout(self.about_page)
+        about_header = QHBoxLayout()
+        about_header.addStretch(1)
+        about_close = self.about_close = QPushButton("×")
+        about_close.setStyleSheet("QPushButton { color: white; background: #394454; border: 2px solid #536176; border-radius: 12px; } "
+                                 "QPushButton:focus { border: 3px solid #91adff; background: #303e54; }")
+        about_close.setToolTip("Cerrar")
+        about_close.setFixedSize(48, 48)
+        about_close.clicked.connect(self.go_back)
+        about_header.addWidget(about_close)
+        about_layout.addLayout(about_header)
         logo = QLabel()
         logo.setPixmap(QPixmap(str(Path(__file__).resolve().parents[1] / "assets/whale-logo.png")).scaled(
             180, 180, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
@@ -963,7 +1256,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.1b", "Creador: JVal-gh", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.2b", "Creador: JVal-gh", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -984,6 +1277,8 @@ class ThemeOptionsDialog(QDialog):
         value = f"{now:%H:%M}   ·   {weekdays[now.weekday()]} {now.day:02d} {months[now.month - 1]}"
         self.options_clock.setText(value)
         self.theme_clock.setText(value)
+        self.color_clock.setText(value)
+        self.interface_clock.setText(value)
 
     def build_storage_page(self) -> None:
         self.storage_page = QWidget()
@@ -1039,6 +1334,7 @@ class ThemeOptionsDialog(QDialog):
         self.pages.addWidget(self.mapping_page)
         self.background_page = BackgroundSettings(self.parent(), self.parent().background_surface)
         self.pages.addWidget(self.background_page)
+        enable_page_fades(self.pages)
 
     def open_mapping(self):
         self.mapping_list.clear()
@@ -1109,7 +1405,7 @@ class ThemeOptionsDialog(QDialog):
         margins = self.layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
-        for header in (self.options_header_widget, self.theme_header_widget, self.storage_header, self.mapping_header):
+        for header in (self.options_header_widget, self.theme_header_widget, self.interface_header, self.color_header, self.storage_header, self.mapping_header):
             header.setFixedHeight(px(self.layout_config.get("header_height", 114)))
         for page in (self.options_page, self.theme_page):
             layout = page.layout()
@@ -1118,7 +1414,12 @@ class ThemeOptionsDialog(QDialog):
         for tile in self.option_tiles:
             tile.set_responsive_scale(self.scale)
             tile.setFixedSize(px(STANDARD_TILE_SIZE[0]), px(STANDARD_TILE_SIZE[1]))
+        for tile in self.interface_tiles:
+            tile.set_responsive_scale(self.scale)
+            tile.setFixedSize(px(STANDARD_TILE_SIZE[0]), px(STANDARD_TILE_SIZE[1]))
         self.theme_list.setMinimumHeight(px(180))
+        for swatch in getattr(self, "swatches", []):
+            swatch.setFixedSize(px(26), px(26))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -1141,6 +1442,40 @@ class ThemeOptionsDialog(QDialog):
         self._update_theme_description()
 
     def move_focus(self, dx: int, dy: int) -> None:
+        if self.pages.currentWidget() is self.color_page:
+            if not self.color_editing:
+                neighbors = {
+                    0: {"right": 1},
+                    1: {"left": 0, "right": 2, "down": 3},
+                    2: {"left": 1, "down": 5},
+                    3: {"left": 0, "right": 4, "up": 1},
+                    4: {"left": 3, "right": 5, "up": 1},
+                    5: {"left": 4, "up": 2},
+                }
+                direction = "right" if dx > 0 else "left" if dx < 0 else "down" if dy > 0 else "up"
+                self.color_block = neighbors[self.color_block].get(direction, self.color_block)
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
+                self._focus_color_block()
+                return
+            count = len(self.swatches)
+            index = self.color_focus
+            target = index
+            if self.color_block == 0:
+                row, col = divmod(self.color_focus, self.color_columns)
+                target = (max(0, min(self.color_rows - 1, row + dy)) * self.color_columns
+                          + max(0, min(self.color_columns - 1, col + dx)))
+            elif self.color_block == 1:
+                target = max(count + 1, min(count + 3, index + dy))
+            elif self.color_block == 3:
+                target = max(count + 4, min(count + 6, index + dx))
+            self.color_focus = target
+            self.color_controls()[target].setFocus()
+            return
+        if self.pages.currentWidget() is self.interface_page:
+            if dx:
+                self.interface_index = max(0, min(len(self.interface_tiles) - 1, self.interface_index + (1 if dx > 0 else -1)))
+            self._focus_interface()
+            return
         if self.pages.currentWidget() is self.about_page:
             return
         if self.pages.currentWidget() is self.language_page:
@@ -1180,6 +1515,26 @@ class ThemeOptionsDialog(QDialog):
             self.theme_list.setCurrentRow(row)
 
     def activate_focused(self) -> None:
+        if self.pages.currentWidget() is self.interface_page:
+            self.open_interface_choice(self.interface_index)
+            return
+        if self.pages.currentWidget() is self.color_page:
+            if not self.color_editing:
+                if self.color_block >= 3:
+                    (self.color_apply, self.color_reset, self.color_back)[self.color_block - 3].click()
+                else:
+                    self.begin_color_block(self.color_block)
+                return
+            if self.color_block == 0:
+                self.confirm_swatch(self.color_focus)
+                return
+            control = self.color_controls()[self.color_focus]
+            if isinstance(control, QLineEdit):
+                self.parent().open_text_keyboard(control.text(), control.placeholderText(),
+                                                 accepted=lambda value: self.accept_color_text(control, value))
+            else:
+                control.click()
+            return
         if self.pages.currentWidget() is self.about_page:
             self.go_back()
             return
@@ -1212,34 +1567,247 @@ class ThemeOptionsDialog(QDialog):
         self.options_index = index
         self._focus_option()
         if index == 0:
-            self.open_themes()
+            self.pages.setCurrentWidget(self.interface_page)
+            self._focus_interface()
         elif index == 1:
             self.parent().resync_controller()
         elif index == 2:
             self.open_storage()
         elif index == 3:
             self.open_mapping()
-        elif index == 5:
+        elif index == 4:
             self.close()
             QTimer.singleShot(0, self.parent().open_volume_configurator)
-        elif index == 6:
+        elif index == 5:
             self.pages.setCurrentWidget(self.language_page)
             self.language_list.setFocus()
-        elif index == 7:
+        elif index == 6:
             self.pages.setCurrentWidget(self.about_page)
-        else:
-            self.pages.setCurrentWidget(self.background_page)
-            self.background_page.modes.setFocus()
+            self.about_close.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _focus_option(self) -> None:
         for index, tile in enumerate(self.option_tiles):
             tile.set_focused(index == self.options_index)
 
     def go_back(self) -> None:
+        if self.pages.currentWidget() is self.background_page:
+            if self.background_page.cancel_edit():
+                return
+            self.pages.setCurrentWidget(self.interface_page)
+            self._focus_interface()
+            return
+        if self.pages.currentWidget() is self.color_page and self.color_editing:
+            self.finish_color_block(cancel=True)
+            return
+        if self.pages.currentWidget() in (self.theme_page, self.color_page):
+            self.pages.setCurrentWidget(self.interface_page)
+            self._focus_interface()
+            return
+        if self.pages.currentWidget() is self.interface_page:
+            self.pages.setCurrentWidget(self.options_page)
+            return
         if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.about_page):
             self.pages.setCurrentWidget(self.options_page)
         else:
             self.close()
+
+    def _focus_interface(self):
+        for index, tile in enumerate(self.interface_tiles):
+            tile.set_focused(index == self.interface_index)
+        if self.pages.currentWidget() is self.interface_page:
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def open_interface_choice(self, index):
+        self.interface_index = index
+        self._focus_interface()
+        if index == 0:
+            self.open_themes()
+        elif index == 2:
+            self.background_page.open_settings()
+            self.pages.setCurrentWidget(self.background_page)
+            self.background_page.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            self.pages.setCurrentWidget(self.color_page)
+            self.color_block = 0
+            self.color_editing = False
+            self._focus_color_block()
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def make_color_block(self, horizontal=False):
+        frame = QFrame()
+        frame.setObjectName("accentBlock")
+        accent = QColor(accent_color()).name()
+        frame.setStyleSheet(
+            'QFrame#accentBlock { background: transparent; border: 3px solid transparent; border-radius: 6px; }'
+            f'QFrame#accentBlock[selected="true"] {{ border: 3px solid {accent}; }}'
+            f'QFrame#accentBlock[editing="true"] {{ border: 1px solid {accent}; }}'
+        )
+        layout = QHBoxLayout(frame) if horizontal else QVBoxLayout(frame)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(4)
+        return frame, layout
+
+    def _focus_color_block(self):
+        for index, frame in enumerate(self.color_blocks):
+            frame.setProperty("selected", index == self.color_block and not self.color_editing)
+            frame.setProperty("editing", index == self.color_block and self.color_editing)
+            frame.style().unpolish(frame)
+            frame.style().polish(frame)
+            frame.update()
+        for index, button in enumerate((self.color_apply, self.color_reset, self.color_back), 3):
+            button.setProperty("chosen", index == self.color_block and not self.color_editing)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+
+    def begin_color_block(self, block, focus=True):
+        self.color_block = block
+        self.color_editing = True
+        self.color_snapshot = self.hex_color.text()
+        self.snapshot_palette = self.palette_selected
+        self._focus_color_block()
+        if not focus:
+            return
+        count = len(self.swatches)
+        if block == 0:
+            current = QColor(self.color_snapshot)
+            def distance(index):
+                sample = QColor(self.swatch_colors[index])
+                return ((sample.red() - current.red()) ** 2 + (sample.green() - current.green()) ** 2
+                        + (sample.blue() - current.blue()) ** 2)
+            self.color_focus = min(range(count), key=distance) if current.isValid() else 0
+        else:
+            self.color_focus = {1: count + 1, 2: count, 3: count + 4}[block]
+        self.color_controls()[self.color_focus].setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def finish_color_block(self, cancel=False):
+        self.color_editing = False
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        if cancel:
+            self.set_color_fields(self.color_snapshot)
+            if self.palette_selected >= 0:
+                self.swatches[self.palette_selected].setProperty("selected", False)
+                self.swatches[self.palette_selected].update()
+            self.palette_selected = self.snapshot_palette
+            if self.palette_selected >= 0:
+                self.swatches[self.palette_selected].setProperty("selected", True)
+                self.swatches[self.palette_selected].update()
+        self._focus_color_block()
+
+    def confirm_swatch(self, index):
+        self.color_block = 0
+        self.set_color_fields(self.swatch_colors[index])
+        self.finish_color_block()
+
+    def color_controls(self):
+        return [*self.swatches, self.hex_color, *self.rgb_colors, self.color_apply, self.color_reset, self.color_back]
+
+    def eventFilter(self, watched, event):
+        if hasattr(self, "color_back") and self.pages.currentWidget() is self.color_page:
+            controls = self.color_controls()
+            if watched in controls:
+                if event.type() == QEvent.Type.FocusIn:
+                    index = controls.index(watched)
+                    count = len(self.swatches)
+                    if index >= count + 4:
+                        self.color_block = 3 + index - (count + 4)
+                        self.color_editing = False
+                        self._focus_color_block()
+                        self.color_focus = index
+                        return super().eventFilter(watched, event)
+                    block = 0 if index < count else 2 if index == count else 1
+                    if not self.color_editing or self.color_block != block:
+                        self.begin_color_block(block, focus=False)
+                    self.color_focus = index
+                    if self.color_focus < len(self.swatches):
+                        self.last_palette_row = self.color_focus // self.color_columns
+                        for index in (self.palette_selected, self.color_focus):
+                            if index >= 0:
+                                button = self.swatches[index]
+                                button.setProperty("selected", index == self.color_focus)
+                                button.style().unpolish(button)
+                                button.style().polish(button)
+                                button.update()
+                        self.palette_selected = self.color_focus
+                        self.set_color_fields(self.swatch_colors[self.color_focus])
+                if event.type() == QEvent.Type.KeyPress:
+                    directions = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+                                  Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+                    if event.key() in directions:
+                        self.move_focus(*directions[event.key()])
+                        return True
+                    if event.key() == Qt.Key.Key_Escape:
+                        self.go_back()
+                        return True
+                    if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                        if isinstance(watched, QLineEdit):
+                            if watched is self.hex_color:
+                                self.sync_hex_color()
+                            else:
+                                self.sync_rgb_color()
+                            if not self.color_error.text():
+                                self.finish_color_block()
+                        else:
+                            self.activate_focused()
+                        return True
+        return super().eventFilter(watched, event)
+
+    def set_color_fields(self, value):
+        color = QColor(value)
+        if color.isValid():
+            self.color_error.clear()
+            self.hex_color.setText(color.name().upper())
+            for field, channel in zip(self.rgb_colors, (color.red(), color.green(), color.blue())):
+                field.setText(str(channel))
+
+    def preview_hex_color(self, value):
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", value.strip()):
+            color = QColor(value.strip())
+            self.color_error.clear()
+            for field, channel in zip(self.rgb_colors, (color.red(), color.green(), color.blue())):
+                field.setText(str(channel))
+
+    def preview_rgb_color(self, _=None):
+        values = [field.text() for field in self.rgb_colors]
+        if all(value.isdigit() and 0 <= int(value) <= 255 for value in values):
+            self.color_error.clear()
+            self.hex_color.setText("#%02X%02X%02X" % tuple(map(int, values)))
+
+    def sync_hex_color(self):
+        import re
+        value = self.hex_color.text().strip()
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            self.set_color_fields(value)
+        else:
+            self.color_error.setText("HEX inválido. Usa #RRGGBB.")
+
+    def sync_rgb_color(self):
+        values = [field.text() for field in self.rgb_colors]
+        if all(value.isdigit() and 0 <= int(value) <= 255 for value in values):
+            self.preview_rgb_color()
+        else:
+            self.color_error.setText("RGB inválido. Usa valores de 0 a 255.")
+
+    def accept_color_text(self, control, value):
+        control.setText(value)
+        if control is self.hex_color:
+            self.sync_hex_color()
+        else:
+            self.sync_rgb_color()
+
+    def reset_color(self):
+        self.set_color_fields(COLORS["Azul"])
+        self.apply_color()
+
+    def apply_color(self):
+        import os
+        import sys
+        import re
+        color = self.hex_color.text().strip()
+        if self.color_error.text() or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            return
+        QSettings("MediaCenter", "MediaCenterUI").setValue("accent", color)
+        QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
 
     def apply_language(self) -> None:
         language = "en" if self.language_list.currentRow() == 1 else "es"
@@ -1263,6 +1831,126 @@ class ThemeOptionsDialog(QDialog):
             super().keyPressEvent(event)
 
 
+class ResyncPanel(QWidget):
+    """Full-window confirmation and progress for controller reconnection."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.host = parent
+        self.stage = "confirm"
+        self.selected = 0
+        self.setObjectName("root")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAutoFillBackground(True)
+        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
+            QLabel#resyncTitle { color: #f7f8fc; font-size: 44px; font-weight: 700; }
+            QLabel#resyncDetail { color: #b7c1d0; font-size: 22px; }
+            QPushButton#resyncChoice { color: white; background: #394454; border: 2px solid #536176; border-radius: 14px; padding: 16px 30px; font-size: 22px; }
+            QPushButton#resyncChoice[selected="true"] { border: 3px solid #91adff; background: #303e54; }
+        """))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(80, 60, 80, 60)
+        layout.addStretch(1)
+        self.check = QLabel()
+        self.check.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.check.setStyleSheet("color: #49d783; font-size: 64px; font-weight: 700;")
+        layout.addWidget(self.check)
+        self.check_animation = QPropertyAnimation(self.check, b"maximumHeight", self)
+        self.check_animation.setDuration(450)
+        self.check_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.title = QLabel()
+        self.title.setObjectName("resyncTitle")
+        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.title)
+        self.detail = QLabel()
+        self.detail.setObjectName("resyncDetail")
+        self.detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail.setWordWrap(True)
+        layout.addWidget(self.detail)
+        layout.addSpacing(30)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.buttons = []
+        for _ in range(2):
+            button = QPushButton()
+            button.setObjectName("resyncChoice")
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            row.addWidget(button)
+            self.buttons.append(button)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        self.buttons[0].clicked.connect(lambda: self.choose(0))
+        self.buttons[1].clicked.connect(lambda: self.choose(1))
+        self.hide()
+
+    def confirm_page(self):
+        self.stage = "confirm"
+        self.selected = 0
+        self.check.hide()
+        self.title.setText("¿Resincronizar el mando Xbox?")
+        self.detail.setText("Pon el otro mando Xbox en modo de sincronización. Si falla el cambio, se intentará recuperar el mando anterior.")
+        self.buttons[0].setText("Cancelar")
+        self.buttons[1].setText("Continuar")
+        for button in self.buttons:
+            button.show()
+        self.refresh_choices()
+
+    def progress(self, message):
+        self.stage = "running"
+        self.check.hide()
+        self.title.setText("Resincronizando mando Xbox")
+        self.detail.setText(message)
+        for button in self.buttons:
+            button.hide()
+
+    def complete(self, success, message):
+        self.stage = "done"
+        self.selected = 0
+        self.title.setText("Resincronización completada" if success else "No se pudo resincronizar")
+        self.detail.setText(message)
+        self.check.setText("✓" if success else "")
+        self.check.setVisible(success)
+        if success:
+            self.check_animation.stop()
+            self.check_animation.setStartValue(0)
+            self.check_animation.setEndValue(90)
+            self.check_animation.start()
+        self.buttons[0].setText("Finalizado" if success else "Volver")
+        self.buttons[0].show()
+        self.buttons[1].hide()
+        self.refresh_choices()
+
+    def refresh_choices(self):
+        for i, button in enumerate(self.buttons):
+            button.setProperty("selected", i == self.selected)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def move_focus(self, dx, dy):
+        if self.stage == "confirm" and (dx or dy):
+            self.selected = 1 if (dx or dy) > 0 else 0
+            self.refresh_choices()
+
+    def choose(self, index):
+        if self.stage == "confirm":
+            if index == 1:
+                self.progress("Comprobando el dispositivo Bluetooth…")
+                self.host.start_controller_resync()
+            else:
+                self.hide()
+        elif self.stage == "done":
+            self.hide()
+            self.host.open_options()
+
+    def activate_focused(self):
+        self.choose(self.selected)
+
+    def go_back(self):
+        if self.stage != "running":
+            self.choose(0)
+
+
 class PowerConfirmationDialog(QDialog):
     confirmed = Signal(str)
 
@@ -1271,12 +1959,12 @@ class PowerConfirmationDialog(QDialog):
         self.action = action
         self.setObjectName("root")
         self.setWindowFlags(Qt.WindowType.Widget)
-        self.setStyleSheet(parent._base_stylesheet + """
+        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
             QPushButton#powerChoice { color: #e8ecf5; background: rgba(57,68,84,163); border: 3px solid #3a4353; border-radius: 16px; padding: 18px 34px; font-size: 22px; font-weight: 650; min-width: 220px; }
             QPushButton#powerChoice[selected="true"] { color: #ffffff; background: #252f43; border: 4px solid #91adff; }
             QLabel#powerQuestion { font-size: 48px; font-weight: 700; color: #f7f8fc; }
             QLabel#powerDetail { font-size: 22px; color: #a3adbd; }
-        """)
+        """))
         self.choices: list[QPushButton] = []
         self.selected = 0
         outer = QVBoxLayout(self)
@@ -1362,11 +2050,11 @@ class ReturnHint(QLabel):
         shape.addRoundedRect(rect, 12, 12)
         gradient = QRadialGradient(rect.left() + rect.width() * .15,
                                    rect.top(), max(rect.width(), rect.height()) * 1.2)
-        gradient.setColorAt(0, QColor("#354662"))
-        gradient.setColorAt(.45, QColor("#202b3d"))
+        gradient.setColorAt(0, accent_tint("#354662"))
+        gradient.setColorAt(.45, accent_tint("#202b3d"))
         gradient.setColorAt(1, QColor("#111722"))
         painter.fillPath(shape, gradient)
-        painter.setPen(QPen(QColor("#536585"), 1))
+        painter.setPen(QPen(accent_tint("#536585"), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(shape)
         painter.end()
@@ -1414,7 +2102,7 @@ class MainWindow(QMainWindow):
         APP_ITEMS = tuple((t["icon"], t["name"], t["description"], t["value"] == "moonlight") for t in self.tile_catalog)
         self.setWindowTitle("Media Center")
         self.setMinimumSize(800, 600)
-        self._base_stylesheet = Path(__file__).with_name("theme").joinpath("style.qss").read_text(encoding="utf-8")
+        self._base_stylesheet = themed_stylesheet(Path(__file__).with_name("theme").joinpath("style.qss").read_text(encoding="utf-8"))
         self._scale = None
         self._scale_timer = QTimer(self)
         self._scale_timer.setSingleShot(True)
@@ -1424,15 +2112,28 @@ class MainWindow(QMainWindow):
         self.system_settings: SystemSettings | None = None
         self.tile_manager: TileManagerDialog | None = None
         self.power_dialog: PowerConfirmationDialog | None = None
+        self.resync_panel = ResyncPanel(self)
         self.bluetooth_dialog = None
         self.active_theme = str(QSettings("MediaCenter", "MediaCenterUI").value("theme", "classic"))
         self.carousel_options_focused = False
         self.carousel_logout_focused = False
         self.carousel_close_focused = False
+        self._header_keyboard_active = False
+        self._header_animations = {}
+        self._caption_animations = {}
+        self._visuals_suspended = False
+        self._paused_visual_animations = []
+        self._paused_visual_timers = []
+        self._frozen_widgets = []
         self.service = ApplicationService(config, self)
         self.service.failed.connect(self.show_error)
         self.service.returned.connect(self.on_moonlight_return)
         self.controller = Controller(self)
+        self.controller.fast_repeat = lambda: (
+            self.options_dialog is not None and self.options_dialog.isVisible()
+            and self.options_dialog.pages.currentWidget() is self.options_dialog.color_page
+            and self.options_dialog.color_editing and self.options_dialog.color_block == 0
+        )
         self.controller.keyboard_delete.connect(lambda: self.keyboard_controller_action(False))
         self.controller.keyboard_accept.connect(lambda: self.keyboard_controller_action(True))
         self.desktop_seen_external = False
@@ -1483,6 +2184,7 @@ class MainWindow(QMainWindow):
 
     def _build(self) -> None:
         self.home_pages = QStackedWidget()
+        enable_page_fades(self.home_pages)
         self.background_surface = BackgroundSurface(self)
         surface_layout = QVBoxLayout(self.background_surface)
         surface_layout.setContentsMargins(0, 0, 0, 0)
@@ -1504,21 +2206,32 @@ class MainWindow(QMainWindow):
         self.clock.setObjectName("clock")
         top.addWidget(brand)
         top.addStretch(1)
-        top.addWidget(self.clock)
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.clock.setFixedHeight(54)
+        self.header_caption = QLabel()
+        self.header_caption.setObjectName("subtitle")
+        date_group = QVBoxLayout()
+        date_group.setContentsMargins(0, 0, 0, 0)
+        date_group.setSpacing(2)
+        date_group.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.header_caption.setAlignment(Qt.AlignmentFlag.AlignRight)
+        date_group.addWidget(self.clock)
+        date_group.addWidget(self.header_caption)
+        top.addLayout(date_group)
         top.addSpacing(32)
-        self.settings_button = QToolButton()
+        self.settings_button = HeaderToolButton()
         self.settings_button.setText("⚙")
         self.settings_button.setObjectName("settingsButton")
         self.settings_button.setToolTip("Opciones")
         self.settings_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.settings_button.clicked.connect(self.open_quick_menu)
-        self.logout_button = QToolButton()
+        self.logout_button = HeaderToolButton()
         self.logout_button.setFixedSize(60, 54)
         self.logout_button.setText("⇥")
         self.logout_button.setObjectName("logoutButton")
         self.logout_button.setToolTip("Cerrar sesión y volver a LightDM")
         self.logout_button.clicked.connect(self.logout_to_lightdm)
-        self.close_button = QToolButton()
+        self.close_button = HeaderToolButton()
         self.close_button.setFixedSize(60, 54)
         self.close_button.setText("×")
         self.close_button.setObjectName("logoutButton")
@@ -1526,6 +2239,7 @@ class MainWindow(QMainWindow):
         self.close_button.clicked.connect(lambda: self.request_power_action("close"))
         controls = QVBoxLayout()
         controls.setSpacing(6)
+        controls.setAlignment(Qt.AlignmentFlag.AlignTop)
         controls.addWidget(self.settings_button)
         controls.addWidget(self.close_button)
         controls.addWidget(self.logout_button)
@@ -1639,13 +2353,14 @@ class MainWindow(QMainWindow):
         for card in self.cards:
             card.set_responsive_scale(scale)
         self.settings_button.setFixedSize(px(60), px(54))
+        self.clock.setFixedHeight(px(54))
         self.logout_button.setFixedSize(px(60), px(54))
         self.close_button.setFixedSize(px(60), px(54))
         self.carousel_page.set_scale(scale, self.layout_config)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        for panel in (getattr(self, "options_dialog", None), getattr(self, "power_dialog", None), getattr(self, "tile_manager", None), getattr(self, "system_settings", None)):
+        for panel in (getattr(self, "options_dialog", None), getattr(self, "power_dialog", None), getattr(self, "resync_panel", None), getattr(self, "tile_manager", None), getattr(self, "system_settings", None)):
             if panel is not None:
                 panel.setGeometry(self.centralWidget().geometry())
         if hasattr(self, "fade_surface"):
@@ -1765,50 +2480,38 @@ class MainWindow(QMainWindow):
         self._render_controller_identity()
 
     def resync_controller(self) -> None:
-        if hasattr(self, "resync_process") and self.resync_process.state() != QProcess.ProcessState.NotRunning:
-            return
-        mac = "40:8E:2C:77:6A:AB"
-        try:
-            info = subprocess.run(
-                ["bluetoothctl", "info", mac], capture_output=True, text=True, timeout=2, check=False,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            info = ""
-        if "Paired: yes" not in info:
-            self.options_dialog.controller_status.setText(
-                "El mando no está emparejado; conéctalo una vez desde Bluetooth."
-            )
-            return
+        self.resync_panel.confirm_page()
+        self.resync_panel.setGeometry(self.centralWidget().geometry())
+        self.resync_panel.show()
+        self.resync_panel.raise_()
+        fade_in_widget(self.resync_panel)
+        self.resync_panel.setFocus()
 
+    def start_controller_resync(self) -> None:
+        if not hasattr(self, "controller_resync"):
+            self.controller_resync = ControllerResync(self)
+            self.controller_resync.progress.connect(self.resync_panel.progress)
+            self.controller_resync.finished.connect(self._controller_resync_finished)
+        if self.controller_resync.running:
+            return
+        address = getattr(self.controller.device, "uniq", "") or ""
         self.controller.suspend_for_resync()
-        self.options_dialog.controller_status.setText("Reconectando; udev actualizará el dispositivo…")
-        self.resync_stage = "disconnect" if "Connected: yes" in info else "connect"
-        self._start_resync_command(self.resync_stage, mac)
+        self.resync_panel.progress("Buscando otro mando Xbox…")
+        self.controller_resync.start(address)
 
-    def _start_resync_command(self, command: str, mac: str) -> None:
-        self.resync_process = QProcess(self)
-        self.resync_process.finished.connect(self._resync_command_finished)
-        self.resync_process.errorOccurred.connect(self._resync_command_error)
-        self.resync_process.start("bluetoothctl", [command, mac])
-
-    def _resync_command_finished(self, exit_code: int, exit_status) -> None:
-        if self.resync_stage == "disconnect":
-            self.resync_stage = "connect"
-            QTimer.singleShot(900, lambda: self._start_resync_command("connect", "40:8E:2C:77:6A:AB"))
-            return
+    def _controller_resync_finished(self, success, message, address):
+        if success:
+            QSettings("MediaCenter", "MediaCenterUI").setValue("controller/address", address)
         self.controller.resume_after_resync()
-        QTimer.singleShot(500, self.controller.acquire)
-        if self.options_dialog is None:
-            return
-        if exit_code == 0:
-            self.options_dialog.controller_status.setText("Mando reconectado; permisos udev actualizados al recrear el dispositivo.")
+        if success:
+            if self.controller.acquire():
+                message = "Mando conectado y entrada de Media Center verificada."
+            else:
+                success = False
+                message = "Bluetooth conectó el mando, pero Media Center no pudo capturar su entrada."
         else:
-            self.options_dialog.controller_status.setText("No se pudo reconectar; comprueba Bluetooth.")
-
-    def _resync_command_error(self, error) -> None:
-        self.controller.resume_after_resync()
-        if self.options_dialog is not None:
-            self.options_dialog.controller_status.setText("No se pudo iniciar la resincronización.")
+            self._sync_controller_grab()
+        self.resync_panel.complete(success, message)
 
     def _render_controller_identity(self) -> None:
         label = "Mando Xbox conectado" if self.controller_connected else "Mando Xbox desconectado"
@@ -1824,6 +2527,21 @@ class MainWindow(QMainWindow):
             self.shortcut_menu.battery.set_level(self.controller_battery if self.controller_connected else None)
 
     def _focus_card(self) -> None:
+        if hasattr(self, "carousel_page"):
+            classic = (self.settings_button, self.close_button, self.logout_button)
+            carousel = (self.carousel_page.settings, self.carousel_page.close_ui, self.carousel_page.logout)
+            classic_focus = self.active_theme == "classic" and self.focus_index >= len(self.cards)
+            carousel_focus = self.active_theme == "carousel" and (
+                self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused)
+            for buttons, focused in ((classic, classic_focus), (carousel, carousel_focus)):
+                hover = self._header_contains_cursor(buttons)
+                self._set_header_expanded(buttons, (focused and self._header_keyboard_active) or hover)
+                index = next((i for i, button in enumerate(buttons)
+                              if button.isVisible() and button.rect().contains(button.mapFromGlobal(QCursor.pos()))), None)
+                if focused and self._header_keyboard_active:
+                    index = (self.focus_index - len(self.cards) if buttons is classic else
+                             2 if self.carousel_logout_focused else 1 if self.carousel_close_focused else 0)
+                self._set_header_caption(buttons, index)
         if self.active_theme == "carousel":
             for card in self.cards:
                 card.set_focused(False)
@@ -1867,6 +2585,9 @@ class MainWindow(QMainWindow):
             self.logout_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def move_focus(self, dx: int, dy: int) -> None:
+        if self.resync_panel.isVisible():
+            self.resync_panel.move_focus(dx, dy)
+            return
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.move_focus(dx, dy)
             return
@@ -1895,13 +2616,8 @@ class MainWindow(QMainWindow):
         if self.options_dialog is not None and self.options_dialog.isVisible():
             self.options_dialog.move_focus(dx, dy)
             return
+        self._header_keyboard_active = True
         if self.active_theme == "carousel":
-            if (dx > 0 and not (self.carousel_options_focused or self.carousel_close_focused
-                                or self.carousel_logout_focused)
-                    and self.carousel_page.selected == len(self.carousel_page.tiles) - 1):
-                self.carousel_options_focused = True
-                self._focus_card()
-                return
             if dx < 0 and (self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused):
                 self.carousel_options_focused = False
                 self.carousel_close_focused = False
@@ -1947,6 +2663,9 @@ class MainWindow(QMainWindow):
         self._focus_card()
 
     def activate_focused(self) -> None:
+        if self.resync_panel.isVisible():
+            self.resync_panel.activate_focused()
+            return
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.activate_focused()
             return
@@ -2174,6 +2893,7 @@ class MainWindow(QMainWindow):
         self.unsetCursor()
         self.desktop_seen_external = False
         self.controller.enter_desktop()
+        self.suspend_visuals()
         self.hide()
         self.enable_return_hint()
 
@@ -2257,9 +2977,22 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched, event):
         if hasattr(self, "settings_button") and hasattr(self, "carousel_page"):
-            controls = (self.settings_button, self.close_button, self.logout_button,
-                        self.carousel_page.settings, self.carousel_page.close_ui,
-                        self.carousel_page.logout, self.carousel_page.scroll)
+            classic = (self.settings_button, self.close_button, self.logout_button)
+            carousel = (self.carousel_page.settings, self.carousel_page.close_ui, self.carousel_page.logout)
+            controls = (*classic, *carousel, self.carousel_page.scroll)
+            if watched in (*classic, *carousel):
+                if event.type() == QEvent.Type.Enter:
+                    self._header_keyboard_active = False
+                    buttons = classic if watched in classic else carousel
+                    self._set_header_expanded(buttons, True)
+                    self._set_header_caption(buttons, buttons.index(watched))
+                elif event.type() == QEvent.Type.Leave:
+                    buttons = classic if watched in classic else carousel
+                    QTimer.singleShot(120, lambda b=buttons: self._collapse_header_if_left(b))
+            elif watched is self.carousel_page.scroll and event.type() == QEvent.Type.Enter:
+                self._header_keyboard_active = False
+                self.carousel_options_focused = self.carousel_close_focused = self.carousel_logout_focused = False
+                self._set_header_expanded(carousel, False)
             if watched in controls and event.type() == QEvent.Type.KeyPress:
                 directions = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
                               Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
@@ -2270,6 +3003,95 @@ class MainWindow(QMainWindow):
             if hasattr(self, "last_input"):
                 self.set_input_mode("keyboard")
         return super().eventFilter(watched, event)
+
+    def _header_contains_cursor(self, buttons):
+        pos = QCursor.pos()
+        return any(button.isVisible() and button.rect().contains(button.mapFromGlobal(pos)) for button in buttons)
+
+    def _set_header_expanded(self, buttons, expanded):
+        key = buttons[0]
+        if key not in self._header_animations:
+            effects = []
+            for button in buttons[1:]:
+                effect = QGraphicsOpacityEffect(button)
+                effect.setOpacity(1 if expanded else 0)
+                button.setGraphicsEffect(effect)
+                button.setVisible(expanded)
+                effects.append(effect)
+            animation = QVariantAnimation(self)
+            animation.setDuration(300)
+            animation.setEasingCurve(QEasingCurve.Type.Linear)
+            def update_faces(value, e=effects):
+                for index, effect in enumerate(e):
+                    progress = max(0.0, min(1.0, (float(value) * 300 - index * 90) / 210))
+                    effect.setOpacity(progress * progress * (3 - 2 * progress))
+            animation.valueChanged.connect(update_faces)
+            self._header_animations[key] = [animation, effects, expanded]
+            def finish(b=buttons, k=key):
+                if not self._header_animations[k][2]:
+                    for button in b[1:]:
+                        button.hide()
+            animation.finished.connect(finish)
+            return
+        animation, effects, previous = self._header_animations[key]
+        if previous == expanded:
+            return
+        self._header_animations[key][2] = expanded
+        animation.stop()
+        start = animation.currentValue()
+        if start is None:
+            start = 1.0 if previous else 0.0
+        start = float(start)
+        if expanded:
+            for button in buttons[1:]:
+                button.show()
+        animation.setStartValue(start)
+        animation.setEndValue(1.0 if expanded else 0.0)
+        animation.setDuration(max(1, round(300 * abs((1.0 if expanded else 0.0) - start))))
+        animation.start()
+
+    def _collapse_header_if_left(self, buttons):
+        if not self._header_contains_cursor(buttons) and not self._header_keyboard_active:
+            self._set_header_caption(buttons, None)
+            self._set_header_expanded(buttons, False)
+            if buttons[0] is self.carousel_page.settings and (
+                    self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused):
+                self.carousel_options_focused = self.carousel_close_focused = self.carousel_logout_focused = False
+                self._focus_card()
+            elif buttons[0] is self.settings_button and self.focus_index >= len(self.cards):
+                self.focus_index = 0
+                self._focus_card()
+            elif any(button.hasFocus() for button in buttons):
+                if buttons[0] is self.carousel_page.settings:
+                    self.carousel_page.scroll.setFocus(Qt.FocusReason.OtherFocusReason)
+                elif self.cards:
+                    self.cards[self.focus_index].setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _set_header_caption(self, buttons, index):
+        label = self.header_caption if buttons[0] is self.settings_button else self.carousel_page.header_caption
+        texts = ("Opciones", "Cerrar Media Center", "Cerrar sesión")
+        text = texts[index] if index is not None and 0 <= index < len(texts) else ""
+        if label not in self._caption_animations:
+            effect = QGraphicsOpacityEffect(label)
+            effect.setOpacity(0)
+            label.setGraphicsEffect(effect)
+            animation = QVariantAnimation(self)
+            animation.setDuration(170)
+            animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+            animation.valueChanged.connect(lambda value, e=effect: e.setOpacity(float(value)))
+            self._caption_animations[label] = [animation, effect, ""]
+        animation, effect, previous = self._caption_animations[label]
+        if previous == text:
+            return
+        self._caption_animations[label][2] = text
+        animation.stop()
+        start = effect.opacity()
+        if text:
+            label.setText(text)
+            start = 0.0
+        animation.setStartValue(start)
+        animation.setEndValue(1.0 if text else 0.0)
+        animation.start()
 
     def open_desktop_application(self, launch) -> None:
         self.cursor_visibility.set_hidden(False)
@@ -2283,7 +3105,65 @@ class MainWindow(QMainWindow):
         self.controller.enter_desktop()
         self._watch_external_window()
         self.enable_return_hint()
+        self.suspend_visuals()
         self.lower()
+
+    def suspend_visuals(self):
+        """Stop hidden UI work while keeping input, process monitoring and hints alive."""
+        if self._visuals_suspended:
+            return
+        self._visuals_suspended = True
+        self.background_surface.suspend_rendering()
+        excluded = (self.fade_animation, self.hint_animation, self.hint_fade)
+        self._paused_visual_animations = []
+        for animation in self.findChildren(QAbstractAnimation):
+            if animation not in excluded and animation.state() == QAbstractAnimation.State.Running:
+                animation.pause()
+                self._paused_visual_animations.append(animation)
+        timers = [self.clock_timer, self.identity_timer]
+        if self.options_dialog is not None:
+            timers.append(self.options_dialog.clock_timer)
+        timers.extend(label._timer for label in self.findChildren(MarqueeLabel))
+        self._paused_visual_timers = []
+        for timer in timers:
+            if timer.isActive():
+                timer.stop()
+                self._paused_visual_timers.append(timer)
+        self._frozen_widgets = []
+        for widget in (self.background_surface, self.options_dialog, self.system_settings,
+                       self.tile_manager, self.power_dialog, self.resync_panel):
+            if widget is not None and widget.updatesEnabled():
+                widget.setUpdatesEnabled(False)
+                self._frozen_widgets.append(widget)
+
+    def resume_visuals(self):
+        if not self._visuals_suspended:
+            return
+        self._visuals_suspended = False
+        for widget in self._frozen_widgets:
+            try:
+                widget.setUpdatesEnabled(True)
+            except RuntimeError:
+                pass
+        self._frozen_widgets.clear()
+        self.background_surface.resume_rendering()
+        for timer in self._paused_visual_timers:
+            try:
+                timer.start()
+            except RuntimeError:
+                pass
+        self._paused_visual_timers.clear()
+        for animation in self._paused_visual_animations:
+            try:
+                if animation.state() == QAbstractAnimation.State.Paused:
+                    animation.resume()
+            except RuntimeError:
+                pass
+        self._paused_visual_animations.clear()
+        self.update_clock()
+        self.update_identity()
+        if self.options_dialog is not None:
+            self.options_dialog._update_clocks()
 
     def _watch_external_window(self):
         self.window_watch = WindowWatch()
@@ -2303,6 +3183,7 @@ class MainWindow(QMainWindow):
             self.return_from_desktop()
 
     def return_from_desktop(self) -> None:
+        self.resume_visuals()
         if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
             self.shortcut_menu.close_panel()
         self.kiosk_process = None
@@ -2341,6 +3222,7 @@ class MainWindow(QMainWindow):
 
         def start():
             if launch():
+                self.suspend_visuals()
                 self.lower()
             else:
                 self.restore_from_fade()
@@ -2371,6 +3253,7 @@ class MainWindow(QMainWindow):
         if self.service.open_moonlight():
             # Keep the Media Center surface mapped behind Moonlight so XFCE
             # never becomes visible while the streaming window is switching.
+            self.suspend_visuals()
             self.lower() if background else self.hide()
         else:
             self.controller.acquire()
@@ -2381,6 +3264,7 @@ class MainWindow(QMainWindow):
         self.system_settings.setGeometry(self.centralWidget().geometry())
         self.system_settings.show()
         self.system_settings.raise_()
+        fade_in_widget(self.system_settings)
         self.system_settings.setFocus()
 
     def open_options(self) -> None:
@@ -2390,6 +3274,7 @@ class MainWindow(QMainWindow):
         self.options_dialog.setGeometry(self.centralWidget().geometry())
         self.options_dialog.show()
         self.options_dialog.raise_()
+        fade_in_widget(self.options_dialog)
         self.options_dialog.setFocus()
 
     def logout_to_lightdm(self) -> None:
@@ -2418,12 +3303,16 @@ class MainWindow(QMainWindow):
             self.quick_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.quick_menu.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
             self.quick_menu.setObjectName("quickMenu")
-            self.quick_menu_base_style = """
+            self.quick_menu_base_style = themed_stylesheet("""
                 QMenu#quickMenu { background: #394454; color: #eef1f7; border: 2px solid #3a4353; border-radius: 14px; padding: 8px; }
                 QMenu#quickMenu::item { color: #dce2ed; background: transparent; padding: 16px 36px 16px 18px; margin: 3px; min-width: 280px; border: 2px solid transparent; border-radius: 9px; }
                 QMenu#quickMenu::item:selected { color: #ffffff; background: #252f43; border: 2px solid #91adff; }
-            """
+            """)
             self.quick_menu.setStyleSheet(self.quick_menu_base_style)
+            self.quick_menu_fade = QPropertyAnimation(self.quick_menu, b"windowOpacity", self)
+            self.quick_menu_fade.setDuration(420)
+            self.quick_menu_fade.setEasingCurve(QEasingCurve.Type.InOutCubic)
+            self.quick_menu.aboutToHide.connect(self._quick_menu_hidden)
             settings_action = self.quick_menu.addAction("⚙   Opciones")
             settings_action.triggered.connect(lambda checked=False: QTimer.singleShot(80, self.open_options))
             system_action = self.quick_menu.addAction("▣   Ajustes del sistema")
@@ -2444,14 +3333,28 @@ class MainWindow(QMainWindow):
             self.quick_menu_base_style,
         ))
         button = self.carousel_page.settings if self.active_theme == "carousel" else self.settings_button
+        self._quick_menu_button = button
+        button.setStyleSheet("QToolButton#settingsButton { color: #ffffff; background: #55401b; "
+                             "border: 3px solid #ffd36b; border-radius: 14px; }")
         menu_size = self.quick_menu.sizeHint()
         screen = button.screen().availableGeometry()
         x = max(screen.left(), min(screen.right() - menu_size.width(), button.mapToGlobal(button.rect().center()).x() - menu_size.width() // 2))
         y = max(screen.top(), min(screen.bottom() - menu_size.height(), button.mapToGlobal(button.rect().bottomLeft()).y()))
+        self.quick_menu.setWindowOpacity(0.0)
         self.quick_menu.popup(QPoint(x, y))
+        self.quick_menu_fade.stop()
+        self.quick_menu_fade.setStartValue(0.0)
+        self.quick_menu_fade.setEndValue(1.0)
+        self.quick_menu_fade.start()
         self.quick_menu.setFocus(Qt.FocusReason.PopupFocusReason)
         if actions:
             self.quick_menu.setActiveAction(actions[0])
+
+    def _quick_menu_hidden(self):
+        self.quick_menu_fade.stop()
+        if getattr(self, "_quick_menu_button", None) is not None:
+            self._quick_menu_button.setStyleSheet("")
+            self._quick_menu_button = None
 
     def open_volume_configurator(self) -> None:
         import sys
@@ -2461,22 +3364,30 @@ class MainWindow(QMainWindow):
     def open_tile_manager(self) -> None:
         if hasattr(self, "quick_menu"):
             self.quick_menu.close()
+        order = self.carousel_page.tile_app_indices
+        items = [self.tile_catalog[i] for i in order if 0 <= i < len(self.tile_catalog)]
+        items.extend(item for i, item in enumerate(self.tile_catalog) if i not in order)
         if self.tile_manager is None:
-            self.tile_manager = TileManager(self.tile_catalog, self)
+            self.tile_manager = TileManager(items, self)
             self.tile_manager.accepted.connect(self.save_managed_tiles)
         else:
             self.tile_manager.deleteLater()
-            self.tile_manager = TileManager(self.tile_catalog, self)
+            self.tile_manager = TileManager(items, self)
             self.tile_manager.accepted.connect(self.save_managed_tiles)
         self.tile_manager.setGeometry(self.centralWidget().geometry())
         self.tile_manager.show()
         self.tile_manager.raise_()
+        fade_in_widget(self.tile_manager)
         self.tile_manager.setFocus()
 
     def save_managed_tiles(self) -> None:
         if self.tile_manager is not None:
             self.tile_catalog = self.tile_manager.items
             save_tile_catalog(self.tile_catalog)
+            path = self.carousel_page._order_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"order": [item["name"] for item in self.tile_catalog]},
+                                       ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             import os
             import sys
             QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
@@ -2502,6 +3413,7 @@ class MainWindow(QMainWindow):
         self.power_dialog.setGeometry(self.centralWidget().geometry())
         self.power_dialog.show()
         self.power_dialog.raise_()
+        fade_in_widget(self.power_dialog)
         self.power_dialog.setFocus()
 
     def apply_theme(self, theme_id: str) -> None:
@@ -2526,6 +3438,7 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "No se pudo completar", message)
 
     def on_moonlight_return(self) -> None:
+        self.resume_visuals()
         self.desktop_hint.hide()
         self.cursor_visibility.set_hidden(True)
         self.setCursor(Qt.CursorShape.BlankCursor)
@@ -2544,6 +3457,9 @@ class MainWindow(QMainWindow):
             self.controller.acquire()
 
     def go_back(self) -> None:
+        if self.resync_panel.isVisible():
+            self.resync_panel.go_back()
+            return
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.go_back()
             return

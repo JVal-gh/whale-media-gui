@@ -128,9 +128,10 @@ class Configurator(QWidget):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     from media_center.i18n import InterfaceLanguage
+    from media_center.ui.accent import themed_stylesheet
     app.interface_language = InterfaceLanguage(app)
     if STYLE.exists():
-        app.setStyleSheet(STYLE.read_text() + """
+        app.setStyleSheet(themed_stylesheet(STYLE.read_text() + """
             QLabel { color: #dce2ed; }
             QComboBox { color: #eef1f7; background: #252f43;
                 border: 2px solid #3a4353; border-radius: 12px; padding: 10px; }
@@ -143,7 +144,7 @@ if __name__ == "__main__":
             QMessageBox QLabel { background: transparent; color: #eef1f7; }
             QMessageBox QPushButton { background: #252f43; color: #ffffff;
                 border: 2px solid #91adff; border-radius: 10px; padding: 8px 18px; }
-        """)
+        """))
     window = Configurator()
     window.show()
     sys.exit(app.exec())

@@ -5,6 +5,7 @@ import subprocess
 from .mapping import load_mapping
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
+from ..ui.accent import themed_stylesheet
 
 
 class DesktopInput:
@@ -39,6 +40,8 @@ class DesktopInput:
         self.shift = False
         self.held_buttons = set()
         self.settings_buttons = set()
+        self._paste_target_time = 0.0
+        self._paste_target = "normal"
 
     def key(self, name, shift=False):
         sym = self.x.XStringToKeysym(name.encode())
@@ -54,11 +57,31 @@ class DesktopInput:
             self.x.XFlush(self.display)
 
     def paste(self):
-        control = self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(b"Control_L"))
-        v = self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(b"v"))
-        if control and v:
-            for code, down in ((control, 1), (v, 1), (v, 0), (control, 0)):
-                self.xt.XTestFakeKeyEvent(self.display, code, down, 0)
+        # Terminal emulators normally reserve Ctrl+Shift+V for clipboard paste.
+        now = time.monotonic()
+        if now - self._paste_target_time > 0.5:
+            self._paste_target = "normal"
+            try:
+                active = subprocess.run(["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True,
+                                        text=True, timeout=.4).stdout
+                match = re.search(r"0x[0-9a-fA-F]+", active)
+                if match:
+                    cls = subprocess.run(["xprop", "-id", match.group(), "WM_CLASS"],
+                                         capture_output=True, text=True, timeout=.4).stdout.lower()
+                    if any(name in cls for name in ("xfce4-terminal", "gnome-terminal", "konsole",
+                            "alacritty", "kitty", "wezterm", "tilix", "terminator", "mate-terminal",
+                            "lxterminal", "foot", "qterminal", "xterm")):
+                        self._paste_target = "terminal"
+            except (OSError, subprocess.SubprocessError):
+                pass
+            self._paste_target_time = now
+        names = ["Control_L", "Shift_L", "v"] if self._paste_target == "terminal" else ["Control_L", "v"]
+        codes = [self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(n.encode())) for n in names]
+        if all(codes):
+            for code in codes:
+                self.xt.XTestFakeKeyEvent(self.display, code, 1, 0)
+            for code in reversed(codes):
+                self.xt.XTestFakeKeyEvent(self.display, code, 0, 0)
             self.x.XFlush(self.display)
 
     def toggle_keyboard(self):
@@ -66,9 +89,9 @@ class DesktopInput:
             self.keyboard = QWidget(None, Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint |
                                     Qt.WindowType.WindowDoesNotAcceptFocus)
             self.keyboard.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-            self.keyboard.setStyleSheet("QWidget { background: #0b0e14; color: white; }"
+            self.keyboard.setStyleSheet(themed_stylesheet("QWidget { background: #0b0e14; color: white; }"
                 "QPushButton { background: #252f43; border: 2px solid #667389; border-radius: 8px;"
-                " padding: 10px; font-size: 18px; }")
+                " padding: 10px; font-size: 18px; }"))
             grid = QGridLayout(self.keyboard)
             keys = list("1234567890") + list("qwertyuiop") + list("asdfghjkl") + list("zxcvbnm")
             keys += ["Shift", "Espacio", "Borrar", "Enter", "Esc", "Cerrar"]

@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
 from .icon_picker import IconPicker
 from .brand_icons import BRANDS, brand_icon
 from .section_header import SectionHeader
+from .accent import tile_icon
+from .transitions import enable_page_fades
 
 
 class TileManager(QDialog):
@@ -43,6 +45,7 @@ class TileManager(QDialog):
         self.make_editor()
         self.make_browser()
         self.make_icon_picker()
+        enable_page_fades(self.pages)
         for widget in self.findChildren(QWidget):
             widget.installEventFilter(self)
         self.show_page(self.list_page, self.list_controls)
@@ -115,16 +118,27 @@ class TileManager(QDialog):
 
     def refresh(self):
         self.list.clear()
-        for item in self.items:
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QListWidgetItem
+        self.list.setIconSize(QSize(40, 40))
+        for index, item in enumerate(self.items):
+            protected = self.locked(index)
+            name = item["name"] + (" · Protegido" if protected else "")
             if item.get("icon") in BRANDS:
-                from PySide6.QtWidgets import QListWidgetItem
-                self.list.addItem(QListWidgetItem(brand_icon(item["icon"]), item["name"]))
+                icon = tile_icon("", item["icon"])
             elif item.get("type") == "builtin" and item.get("value") == "bluetooth":
-                icon = QIcon(str(Path(__file__).resolve().parents[1] / "assets/bluetooth.svg"))
-                from PySide6.QtWidgets import QListWidgetItem
-                self.list.addItem(QListWidgetItem(icon, item["name"] + " · Protegido"))
+                source = QIcon(str(Path(__file__).resolve().parents[1] / "assets/bluetooth.svg"))
+                from PySide6.QtGui import QPixmap, QPainter, QColor
+                from .accent import accent_color
+                pix = source.pixmap(34, 34)
+                painter = QPainter(pix)
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+                painter.fillRect(pix.rect(), QColor(accent_color()))
+                painter.end()
+                icon = QIcon(pix)
             else:
-                self.list.addItem(f"{item.get('icon','▣')}   {item['name']}")
+                icon = tile_icon(item.get("icon", "▣"))
+            self.list.addItem(QListWidgetItem(icon, name))
         if self.items:
             self.list.setCurrentRow(max(0, min(self.edit_index, len(self.items)-1)))
 
