@@ -33,6 +33,9 @@ PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 
 F11 alterna la pantalla completa y Esc vuelve al menú principal. La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. Al abrir Moonlight se libera la captura exclusiva del mando y se recupera al regresar.
 
+El teclado en pantalla integrado está disponible desde el panel de atajos del
+escritorio y los campos de texto. Admite navegación con mando, símbolos y edición.
+
 ## Configuración
 
 Edita `config/defaults.toml` para configurar comandos y direcciones. El apagado y reinicio mediante `sudo -n` requieren una regla sudoers limitada a esas acciones.

@@ -104,13 +104,13 @@ class TileManager(QDialog):
 
     def locked(self, index):
         return (0 <= index < len(self.items) and self.items[index].get("type") == "builtin"
-                and self.items[index].get("value") == "bluetooth")
+                and self.items[index].get("value") in ("bluetooth", "desktop"))
 
     def update_lock(self, row):
         locked = self.locked(row)
         for button in (self.list_controls[2], self.list_controls[3]):
             button.setEnabled(not locked)
-            button.setToolTip("Tile Bluetooth integrado protegido" if locked else "")
+            button.setToolTip("Tile integrado protegido" if locked else "")
 
 
     def refresh(self):

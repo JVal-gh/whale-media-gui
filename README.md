@@ -37,6 +37,9 @@ PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 
 Use F11 to toggle fullscreen and Esc to return to the main menu. The controller supports the D-pad and stick for navigation, A to select and B to go back. Exclusive input is released when launching Moonlight and reacquired on return.
 
+The built-in on-screen keyboard is available from the desktop shortcut panel
+and text entry fields. It supports controller navigation, symbols and editing.
+
 ## Configuration
 
 Edit `config/defaults.toml` to configure application commands and URLs. Jellyfin opens in the configured browser. Shutdown and reboot require an appropriately restricted sudoers rule when configured with `sudo -n`.

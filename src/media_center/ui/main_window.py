@@ -198,6 +198,8 @@ def load_tile_catalog(config) -> list[dict]:
     import shlex
     def normalize(items):
         for item in items:
+            if item["type"] == "builtin" and item["value"] == "desktop":
+                item["icon"] = "▣"
             if item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin"):
                 name = item["value"]
                 argv = config["apps"]["moonlight"] if name == "moonlight" else ["xdg-open", config["apps"]["jellyfin_url"]]
@@ -214,7 +216,6 @@ def load_tile_catalog(config) -> list[dict]:
             for item in valid:
                 if item["type"] == "builtin" and item["value"] == "desktop" and item["name"] == "Salir al escritorio":
                     item["name"] = "Ver escritorio"
-                    item["description"] = "Ver el escritorio de XFCE"
             normalize(valid)
             if migrate:
                 save_tile_catalog(valid)
@@ -953,6 +954,7 @@ class ThemeOptionsDialog(QDialog):
         language_layout.addWidget(self.language_list, 1)
         self.pages.addWidget(self.language_page)
         self.about_page = QWidget()
+        self.about_page.setStyleSheet("QLabel { color: #ffffff; background: transparent; }")
         about_layout = QVBoxLayout(self.about_page)
         logo = QLabel()
         logo.setPixmap(QPixmap(str(Path(__file__).resolve().parents[1] / "assets/whale-logo.png")).scaled(
