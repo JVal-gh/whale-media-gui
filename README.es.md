@@ -8,6 +8,8 @@ La [versión 0.0.4](CHANGELOG.md#v004) añade un carrusel Qt Quick opcional en *
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
+Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex en el desarrollo.
+
 ## Funcionalidades
 
 - **Interfaz:** diseños Classic y Carrusel, escalado adaptable, colores de acento y fondos configurables. Admite imágenes, fondo del sistema, partículas y partículas prerenderizadas.

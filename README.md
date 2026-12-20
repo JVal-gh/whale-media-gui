@@ -8,6 +8,8 @@
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
+Created by [JVal-gh](https://github.com/JVal-gh), with development assistance from Codex.
+
 ## Features
 
 - **Interface:** Classic and Carrusel layouts, responsive scaling, customizable accent colors and backgrounds. Backgrounds include images, the system wallpaper, live particles and prerendered particles.

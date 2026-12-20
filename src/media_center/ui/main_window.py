@@ -1335,7 +1335,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.4", "Creador: JVal-gh", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.4", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
