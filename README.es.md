@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión 0.0.4](CHANGELOG.md#v004) añade un carrusel Qt Quick opcional en **Opciones → Interfaz**, con color de acento coherente y apertura inicial de Opciones más rápida.
+La [versión 0.0.5](CHANGELOG.md#v005) abre el teclado en pantalla automáticamente en aplicaciones de escritorio compatibles y permite navegar con el mando por el configurador de automontaje.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
@@ -41,7 +41,9 @@ Para instalar manualmente, sigue los pasos de [dependencies.md](dependencies.md)
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 ```
 
-La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. F11 alterna la pantalla completa. El panel de atajos del escritorio permite volver a Media Center y abrir el teclado.
+La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. F11 alterna la pantalla completa. En **Opciones → Interfaz** puedes activar el carrusel Qt Quick experimental y reiniciar Whale para probarlo.
+
+En el escritorio, haz clic con el mando en un campo de texto para abrir el teclado. Pulsa **Esc** para cerrarlo. Si la aplicación no expone el campo mediante AT-SPI, pulsa **View + Menu** o **Ctrl + Alt + M** y elige **Abrir teclado**.
 
 ## Configuración
 

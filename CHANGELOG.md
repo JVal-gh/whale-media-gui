@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.5
+
+### English
+
+- Whale opens the floating keyboard when you click a supported text field with the controller. This works in Mousepad, XFCE Terminal and Firefox, including kiosk mode. Press Esc to dismiss the keyboard.
+- Navigate the automount configurator with the D-pad, edit fields with the on-screen keyboard and confirm actions with A. Exporting with the controller saves a new JSON file in `~/Documents`. Closing the configurator returns you to Options.
+- The configurator now opens over a solid background. The View desktop icon matches the size of the other carousel icons.
+- The Debian installer now includes AT-SPI. For manual upgrades, install `gir1.2-atspi-2.0` and `at-spi2-core`. If an app does not expose its text fields, use View + Menu or Ctrl + Alt + M to open the keyboard manually.
+
+### Español
+
+- Whale abre el teclado flotante al hacer clic con el mando en un campo de texto compatible. Funciona en Mousepad, XFCE Terminal y Firefox, incluido el modo kiosco. Pulsa Esc para cerrar el teclado.
+- Recorre el configurador de automontaje con la cruceta, edita los campos con el teclado en pantalla y confirma con A. Al exportar con el mando se guarda un nuevo archivo JSON en `~/Documents`. Al cerrar el configurador vuelves a Opciones.
+- El configurador se abre sobre un fondo opaco. El icono de Ver escritorio tiene el mismo tamaño que los demás iconos del carrusel.
+- El instalador de Debian incluye AT-SPI. Si actualizas manualmente, instala `gir1.2-atspi-2.0` y `at-spi2-core`. Si una aplicación no expone sus campos de texto, usa View + Menu o Ctrl + Alt + M para abrir el teclado manualmente.
+
 ## v0.0.4
 
 ### English

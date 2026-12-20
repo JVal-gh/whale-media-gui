@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-[Version 0.0.4](CHANGELOG.md#v004) adds an optional Qt Quick carousel under **Options → Interface**, with matching accent colors and faster first opening of Options.
+[Version 0.0.5](CHANGELOG.md#v005) opens the on-screen keyboard automatically in supported desktop apps and adds controller navigation to the automount configurator.
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
@@ -41,7 +41,9 @@ For a manual installation, follow [dependencies.md](dependencies.md).
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 ```
 
-Use the D-pad or stick to navigate, A to select and B to go back. F11 toggles fullscreen. The desktop shortcut panel provides a way to return to Media Center and open the keyboard.
+Use the D-pad or stick to navigate, A to select and B to go back. F11 toggles fullscreen. In **Options → Interface**, you can enable the experimental Qt Quick carousel and restart Whale to try it.
+
+On the desktop, click a text field with the controller to open the keyboard. Press **Esc** to close it. If the app does not expose the field through AT-SPI, press **View + Menu** or **Ctrl + Alt + M** and choose **Open keyboard**.
 
 ## Configuration
 

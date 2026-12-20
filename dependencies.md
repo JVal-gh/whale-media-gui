@@ -12,6 +12,8 @@ Jellyfin is not part of a new installation. Add it later as a custom tile if des
 
 ## Manual setup
 
+Automatic keyboard detection uses AT-SPI and X11. To update an existing manual installation, run `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core x11-utils`.
+
 Install the core interface and controller packages:
 
 ```bash
@@ -96,6 +98,8 @@ systemctl --user status whale-controller-monitor.service
 ```
 
 ## Español
+
+La apertura automática del teclado usa AT-SPI y X11. Para actualizar una instalación manual, ejecuta `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core x11-utils`.
 
 Para probar el carrusel experimental con Qt Quick, instala `python3-pyside6.qtquickwidgets` y sus dependencias de Debian. Marca **Opciones → Interfaz → Carrusel Qt Quick experimental** y reinicia Whale. Desmarca la casilla y reinicia para volver al carrusel habitual. El ajuste está desactivado en instalaciones nuevas. `WHALE_QUICK_CAROUSEL=1` permite activarlo solo para un arranque. El experimento reutiliza la selección, el orden, la navegación con mando y la apertura de tiles, cambiando solo el dibujo de la cinta.
 
