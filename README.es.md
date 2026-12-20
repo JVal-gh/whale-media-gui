@@ -1,5 +1,7 @@
 # Whale Media GUI
 
+[English](README.md) | [Español](README.es.md)
+
 Interfaz multimedia a pantalla completa para Debian y XFCE, escrita en Python y PySide6. Admite navegación con teclado, ratón y mando Xbox.
 
 ## Escalado
