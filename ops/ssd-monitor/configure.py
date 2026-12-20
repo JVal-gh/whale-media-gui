@@ -18,15 +18,14 @@ def main():
         raise SystemExit("Invalid UUID or mount point")
     config = Path("/etc/media-ssd-monitor.json")
     fstab = Path("/etc/fstab")
-    previous = json.loads(config.read_text()) if config.exists() else {
-        "uuid": "6A88719A56C6B987", "mountpoint": "/mnt/media"}
-    old_mount = previous["mountpoint"]
-    if (uuid, mount) != (previous["uuid"], old_mount) and subprocess.run(
+    previous = json.loads(config.read_text()) if config.exists() else None
+    old_mount = previous["mountpoint"] if previous else None
+    if previous and (uuid, mount) != (previous["uuid"], old_mount) and subprocess.run(
         ["findmnt", "-rn", "--mountpoint", old_mount], stdout=subprocess.DEVNULL
     ).returncode == 0:
         raise SystemExit("Unmount the previous volume before changing it")
     lines = fstab.read_text().splitlines(keepends=True)
-    old_source = "UUID=" + previous["uuid"]
+    old_source = "UUID=" + previous["uuid"] if previous else None
     matches = []
     for i, line in enumerate(lines):
         fields = line.split()
@@ -45,7 +44,9 @@ def main():
         raise SystemExit("Unsupported filesystem")
     options = "defaults,noauto,x-systemd.device-bound"
     if filesystem in ("ntfs", "ntfs3", "vfat", "exfat"):
-        options += ",uid=1000,gid=1000,umask=0022"
+        uid = int(os.environ.get("SUDO_UID", os.getuid()))
+        gid = int(os.environ.get("SUDO_GID", os.getgid()))
+        options += f",uid={uid},gid={gid},umask=0022"
     driver = "ntfs3" if filesystem == "ntfs" else filesystem
     entry = f"UUID={uuid} {mount} {driver} {options} 0 0\n"
     if matches:

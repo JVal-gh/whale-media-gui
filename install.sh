@@ -1,0 +1,141 @@
+#!/bin/bash
+# Debian 13 / XFCE. Run from the target user's graphical session.
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+fail() { echo "Whale: $*" >&2; exit 1; }
+moonlight=yes
+dry=no
+url=http://localhost:8096
+while (($#)); do
+    case "$1" in
+        --dry-run) dry=yes ;;
+        --without-moonlight) moonlight=no ;;
+        --jellyfin-url) shift; url=${1:?Indica la URL de Jellyfin} ;;
+        -h|--help) echo "bash install.sh [--dry-run] [--without-moonlight] [--jellyfin-url URL]"; exit 0 ;;
+        *) fail "Opción desconocida: $1" ;;
+    esac
+    shift
+done
+((EUID != 0)) || fail "Ejecuta bash install.sh como usuario, sin sudo."
+. /etc/os-release
+[[ $ID == debian && $VERSION_ID == 13 ]] || fail "Este instalador está preparado para Debian 13."
+[[ $url =~ ^https?://[^[:space:]]+$ ]] || fail "URL de Jellyfin no válida."
+app="$HOME/.local/share/whale-media-gui"
+config="$HOME/.config/media-center-ui/defaults.toml"
+unit=whale-controller-monitor.service
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+packages=(
+    python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets
+    python3-pyside6.qtsvg python3-pyside6.qtopengl python3-pyside6.qtopenglwidgets
+    python3-evdev python3-dbus python3-gi gir1.2-glib-2.0 qt6-qpa-plugins
+    blueman bluez bluez-obexd upower pulseaudio-utils dbus-user-session
+    libx11-6 libxtst6 libxfixes3 x11-utils iproute2 util-linux xdg-utils xdg-user-dirs
+    xfce4-settings xfce4-session xfce4-terminal xfconf polkitd mate-polkit
+    fonts-dejavu-core fonts-noto-color-emoji firefox-esr desktop-file-utils
+    udev libgl1 libgl1-mesa-dri ntfs-3g libglib2.0-bin
+)
+if dpkg-query -W -f='${db:Status-Status}' pulseaudio 2>/dev/null | grep -qx installed; then
+    packages+=(pulseaudio-module-bluetooth)
+else
+    packages+=(pipewire-audio libspa-0.2-bluetooth)
+fi
+if [[ $moonlight == yes ]]; then packages+=(flatpak ca-certificates); fi
+if [[ $dry == yes ]]; then
+    echo "Destino: $app. Monitor: $units/$unit. Moonlight: $moonlight"
+    exec apt-get -s --no-remove install "${packages[@]}"
+fi
+[[ -n ${DISPLAY:-} ]] || fail "Abre una terminal en la sesión XFCE/X11 de destino."
+systemctl --user show-environment >/dev/null || fail "No se puede acceder a systemd de usuario."
+command -v sudo >/dev/null || fail "Este usuario necesita sudo."
+sudo -v
+sudo apt-get update
+sudo apt-get install -y --no-remove "${packages[@]}"
+sudo systemctl enable --now bluetooth.service
+systemctl --user daemon-reload
+systemctl --user start obex.service
+# logind grants access only in an active seat. Never grant the input group.
+sudo install -o root -g root -m 644 packaging/70-whale-xbox.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger --action=change --subsystem-match=input --property-match=ID_INPUT_JOYSTICK=1
+sudo udevadm settle --timeout=15
+command -v blueman-manager >/dev/null || fail "No se encuentra Blueman."
+
+# Install the independent helper without selecting a disk or editing fstab.
+monitor=media-ssd-monitor.service
+if [[ ! -e /etc/systemd/system/$monitor && ! -e /etc/media-ssd-monitor.json &&
+      ! -e /usr/local/libexec/media-ssd-monitor.py && ! -e /usr/local/libexec/media-ssd-configure ]]; then
+    sudo install -D -o root -g root -m 755 ops/ssd-monitor/configure.py /usr/local/libexec/media-ssd-configure
+    sudo install -o root -g root -m 755 ops/ssd-monitor/media-ssd-monitor.py /usr/local/libexec/
+    sudo install -D -o root -g root -m 644 packaging/volume-condition.conf "/etc/systemd/system/$monitor.d/whale.conf"
+    sudo install -o root -g root -m 644 "ops/ssd-monitor/$monitor" /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable "$monitor"
+else
+    echo "Se conserva la instalación de automontaje existente."
+    if [[ ! -x /usr/local/libexec/media-ssd-configure || ! -x /usr/local/libexec/media-ssd-monitor.py || ! -f /etc/systemd/system/$monitor ]]; then
+        echo "Aviso: instalación de automontaje incompleta. Revisa ops/ssd-monitor antes de aplicar cambios."
+    fi
+fi
+
+if [[ $moonlight == yes ]] && ! flatpak info com.moonlight_stream.Moonlight >/dev/null 2>&1; then
+    flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user -y flathub com.moonlight_stream.Moonlight
+fi
+
+mkdir -p "$app" "$units" "$apps" "$(dirname "$config")" "$HOME/.local/bin"
+stage=$(mktemp -d "$app/build.XXXXXXXX")
+mkdir "$stage/src"
+tar -C src --exclude=__pycache__ --exclude=_qt_gl -cf - media_center | tar -C "$stage/src" -xf -
+if [[ ! -e $config ]]; then
+    /usr/bin/python3 - "$url" "$config" <<'PY'
+import json, sys, tomllib
+from pathlib import Path
+text = Path("config/defaults.toml").read_text()
+text = text.replace('"http://localhost:8096"', json.dumps(sys.argv[1], ensure_ascii=False))
+tomllib.loads(text)
+with open(sys.argv[2], "x") as f:
+    f.write(text)
+PY
+fi
+PYTHONPATH="$stage/src" /usr/bin/python3 - "$config" <<'PY'
+import dbus, evdev, gi, sys
+from PySide6 import QtOpenGLWidgets, QtSvg
+from media_center.config import load_config
+from media_center.ui.main_window import DEFAULT_APP_ITEMS
+load_config(sys.argv[1])
+assert all(len(item) == 4 for item in DEFAULT_APP_ITEMS)
+PY
+if [[ -L $app/current ]]; then
+    ln -sfnT "$(readlink "$app/current")" "$app/previous"
+fi
+ln -sfnT "$stage" "$app/current"
+install -m 755 packaging/whale-media-gui "$HOME/.local/bin/"
+if [[ -f $units/$unit ]] && ! cmp -s "$units/$unit" packaging/systemd/"$unit"; then
+    cp -n "$units/$unit" "$units/$unit.before-whale"
+fi
+install -m 644 packaging/systemd/"$unit" "$units/"
+systemctl --user daemon-reload
+systemctl --user enable "$unit"
+systemctl --user restart "$unit"
+systemctl --user is-active --quiet "$unit" || fail "El monitor del mando no arrancó."
+
+entry="$apps/whale-media-gui.desktop"
+cat > "$entry" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Whale Media GUI
+Exec="$HOME/.local/bin/whale-media-gui"
+Icon=$app/current/src/media_center/assets/whale-logo.png
+Terminal=false
+Categories=AudioVideo;Player;
+EOF
+desktop-file-validate "$entry"
+desktop=$(xdg-user-dir DESKTOP)
+if [[ -d $desktop && $desktop != "$HOME" ]]; then
+    install -m 755 "$entry" "$desktop/"
+    gio set "$desktop/whale-media-gui.desktop" metadata::trusted true 2>/dev/null || true
+fi
+if ! timeout 6 bluetoothctl list | grep -q .; then echo "Aviso: no se detecta un adaptador Bluetooth."; fi
+echo "Whale instalado. Ábrelo desde Aplicaciones o ejecuta ~/.local/bin/whale-media-gui"
+echo "Configuración: $config"

@@ -4,13 +4,21 @@ Whale Media GUI targets Debian 13 with an X11/XFCE session. The application uses
 
 ## Installation
 
+Run `bash install.sh` from the checkout as the intended desktop user with sudo access. It expects Debian 13, XFCE on X11, a user systemd session and internet access. Run `bash install.sh --dry-run` for a read-only APT simulation using current package indexes. The script is the complete package list.
+
+The installer adds Blueman with its standard XFCE autostart, enables Bluetooth, starts OBEX and sets up Bluetooth audio for PulseAudio or PipeWire. It installs Firefox ESR and, unless given `--without-moonlight`, adds Flathub and Moonlight for this user if needed. Pair devices through Bluetooth. A new login may be needed for desktop applets and audio.
+
+Use `--jellyfin-url http://server:8096` on first install to replace the localhost default. Jellyfin and the streaming host are external services. Repeat the command to update Whale. Existing user configuration, saved tiles and volume installations are preserved. The launcher uses `~/.local/share/whale-media-gui/current`. The previous build is linked as `previous`. Automount stays dormant on a new installation until the user applies a volume in Options.
+
+## Manual setup
+
 Install the core interface and controller packages:
 
 ```bash
 sudo apt update
 sudo apt install python3 python3-pyside6.qtcore python3-pyside6.qtgui \
   python3-pyside6.qtwidgets python3-pyside6.qtsvg python3-evdev \
-  python3-dbus python3-gi bluez libx11-6 libxtst6 libxfixes3 \
+  python3-dbus python3-gi bluez blueman libx11-6 libxtst6 libxfixes3 \
   x11-utils iproute2 util-linux xdg-utils
 ```
 
@@ -31,6 +39,18 @@ If using a virtual environment, create it with `--system-site-packages` to acces
 
 ## Optional integrations
 
+### OpenGL acceleration
+
+Install the Qt OpenGL modules for GPU particle rendering on Debian 13.
+
+```bash
+sudo apt install python3-pyside6.qtopengl python3-pyside6.qtopenglwidgets
+```
+
+Whale probes the active display at startup. With hardware OpenGL it enables GPU composition for Qt windows. Standard widgets still use CPU painting. Missing optional modules leave particle drawing on the CPU. Disable **Options → Interface → Hardware acceleration** and restart Whale to use CPU rendering. For recovery, start Whale with `WHALE_DISABLE_GPU=1`.
+
+### Desktop services and applications
+
 Bluetooth file transfer, audio profiles and battery reporting use these packages where applicable:
 
 ```bash
@@ -45,14 +65,14 @@ flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flat
 flatpak install flathub com.moonlight_stream.Moonlight
 ```
 
-The kiosk launcher currently calls `firefox`. If Debian provides only `firefox-esr`, adjust the launcher or install a compatible Firefox build. Jellyfin is an external server; configure its URL in `config/defaults.toml` and set a default browser.
+Kiosk mode looks for `firefox` and falls back to `firefox-esr`. Normal web tiles use the default browser.
 
 ## Permissions and services
 
 - The user needs read access to the Xbox controller's `/dev/input/event*` device. Check `id` and `ls -l /dev/input/event*`. Configure a narrowly scoped udev rule for the actual controller model if needed. Avoid granting access to all input devices.
 - Bluetooth needs a working adapter, BlueZ and system D-Bus access. The graphical session needs `DISPLAY` and X11 authorization.
-- Shutdown and reboot commands using `sudo -n` require a narrowly scoped sudoers rule for the configured commands.
-- The passive controller monitor can be installed as a user service after placing the project at `~/media-center-ui` or adjusting the unit's `ExecStart`:
+- The installer uses a udev rule for Xbox joystick events in the active local seat. A virtual VNC session alone may need separate device permissions. Power actions use systemctl and the system authorization policy.
+- The installer registers the passive controller monitor. For a manual installation, adjust the unit's `ExecStart` to point to your checkout before running these commands.
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -73,8 +93,16 @@ systemctl --user status whale-controller-monitor.service
 
 ## Español
 
+Ejecuta `bash install.sh` desde el proyecto en Debian 13 con XFCE/X11, conexión a Internet y una cuenta con sudo y systemd de usuario. Para simular solo APT con los índices locales usa `bash install.sh --dry-run`. El script contiene la lista completa de paquetes.
+
+Configura Blueman con su autoarranque habitual, BlueZ, OBEX, audio Bluetooth, Firefox ESR, el monitor Xbox y Moonlight desde Flathub. Usa `--without-moonlight` para omitir Flatpak. Puede hacer falta volver a iniciar sesión para el audio y el icono de Blueman. Empareja el mando desde Bluetooth. La regla udev da acceso a mandos Xbox en la sesión local activa. Una sesión exclusivamente VNC puede necesitar permisos adicionales.
+
+La opción `--jellyfin-url http://servidor:8096` sustituye localhost en la primera instalación. El servidor Jellyfin y el equipo que transmite a Moonlight se configuran aparte. Al repetir la instalación se conservan los ajustes, los tiles y el automontaje existente. En una instalación nueva el monitor de volúmenes espera hasta que apliques un volumen desde Opciones. La aplicación queda en `~/.local/share/whale-media-gui/current` y la compilación anterior en `previous`.
+
+Para acelerar las partículas, instala los módulos del apartado [OpenGL](#opengl-acceleration). Whale comprueba la pantalla al arrancar y activa la composición de ventanas por GPU cuando detecta OpenGL por hardware. Qt sigue pintando los controles convencionales en CPU. Sin los módulos opcionales, las partículas también se dibujan en CPU. Para desactivarlo, desmarca **Opciones → Interfaz → Aceleración por hardware** y reinicia Whale. Si tienes problemas al arrancar, usa `WHALE_DISABLE_GPU=1`.
+
 Instala los paquetes principales y los de integración con XFCE mediante los comandos de las secciones anteriores. El entorno compatible es Debian 13 con X11/XFCE. Usa `/usr/bin/python3` para acceder a D-Bus, GI y evdev.
 
-El mando necesita permisos de lectura sobre su dispositivo de entrada. Bluetooth requiere un adaptador activo y acceso a D-Bus. Los comandos de apagado y reinicio con `sudo -n` necesitan una regla limitada a esos comandos.
+El mando necesita permisos de lectura sobre su dispositivo de entrada. Bluetooth requiere un adaptador activo y acceso a D-Bus. El apagado y el reinicio usan los permisos del sistema.
 
 Moonlight, Firefox, las utilidades de audio y el monitor de batería son integraciones opcionales. Jellyfin se configura como servidor externo. Revisa las rutas del servicio de usuario y los valores del SSD antes de instalar los monitores.

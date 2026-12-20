@@ -8,6 +8,9 @@ Opciones|Options
 Temas|Themes
 Idioma|Language
 Interfaz|Interface
+Aceleración por hardware|Hardware acceleration
+Los cambios se aplicarán al reiniciar Whale.|Changes take effect when Whale restarts.
+CPU (OpenGL no disponible)|CPU (OpenGL unavailable)
 Temas y color de acento|Themes and accent color
 Color de acento|Accent color
 Azul|Blue
@@ -18,7 +21,7 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.2b|Version: 0.0.2b
+Versión: 0.0.3|Version: 0.0.3
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
 Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd|Dependencies: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd

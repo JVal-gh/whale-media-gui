@@ -5,10 +5,34 @@ from pathlib import Path
 from .accent import accent_color, accent_tint
 from PySide6.QtCore import Qt, QTimer, QElapsedTimer, QSettings, QRectF, QEvent, QPropertyAnimation, QEasingCurve, QVariantAnimation
 from PySide6.QtGui import QPainter, QColor, QImage, QPixmap
-from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
                                QStackedWidget, QListWidget, QGraphicsScene, QGraphicsPixmapItem,
                                QGraphicsBlurEffect)
 from .prerender_particles import PrerenderParticles
+from .graphics import opengl_widget
+
+
+def particle_layer(surface):
+    if not str(QApplication.instance().property("renderer")).startswith("OpenGL"):
+        return None
+    try:
+        QOpenGLWidget = opengl_widget()
+    except (ImportError, OSError):
+        return None
+
+    class ParticleLayer(QOpenGLWidget):
+        def paintGL(self):
+            painter = QPainter(self)
+            try:
+                surface.paint_background(painter, None)
+            finally:
+                painter.end()
+
+    layer = ParticleLayer(surface)
+    layer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    layer.setGeometry(surface.rect())
+    layer.lower()
+    return layer
 
 
 class BackgroundSurface(QWidget):
@@ -34,6 +58,7 @@ class BackgroundSurface(QWidget):
         self.system_timer.setInterval(10000)
         self.system_timer.timeout.connect(self.refresh_system)
         self.system_path = ""
+        self.gl_layer = particle_layer(self)
         self.apply(self.mode, self.path)
 
     def apply(self, mode, path=""):
@@ -50,12 +75,16 @@ class BackgroundSurface(QWidget):
         else:
             self.image = QImage(path) if self.mode == "image" and path else QImage()
         self.cached = QImage()
+        if self.gl_layer is not None:
+            self.gl_layer.setVisible(self.mode in ("particles", "particles_prerender"))
+            self.gl_layer.lower()
+            self.gl_layer.update()
         if self.mode in ("particles", "particles_prerender"):
             self.particle_offset = 0
             self.clock.restart()
             self.prerender.reset()
             if self.mode == "particles_prerender":
-                self.prerender.advance(0, self.width(), self.height())
+                self.prerender.advance(0, self.width(), self.height(), full_frame=self.gl_layer is not None)
             if not self.suspended:
                 self.timer.start()
         self.update()
@@ -84,10 +113,20 @@ class BackgroundSurface(QWidget):
         self.update()
 
     def _tick(self):
+        if self.suspended or not self.isVisible() or self.window().isMinimized():
+            return
+        if self.gl_layer is not None and not self.gl_layer.isValid():
+            self.gl_layer.hide()
+            self.gl_layer.deleteLater()
+            self.gl_layer = None
+            self.update()
+        if self.gl_layer is not None:
+            if self.mode == "particles_prerender":
+                self.prerender.advance(self.particle_elapsed(), self.width(), self.height(), full_frame=True)
+            self.gl_layer.update()
+            return
         if self.mode != "particles_prerender":
             self.update()
-            return
-        if not self.isVisible() or self.window().isMinimized():
             return
         region = self.prerender.advance(self.particle_elapsed(), self.width(), self.height())
         self.update(region)
@@ -133,6 +172,8 @@ class BackgroundSurface(QWidget):
 
     def resizeEvent(self, event):
         self.cached = QImage()
+        if self.gl_layer is not None:
+            self.gl_layer.setGeometry(self.rect())
         super().resizeEvent(event)
 
     def prepare_image(self):
@@ -158,7 +199,15 @@ class BackgroundSurface(QWidget):
         painter.end()
 
     def paintEvent(self, event):
+        if self.gl_layer is not None and not self.gl_layer.isHidden():
+            return
         p = QPainter(self)
+        try:
+            self.paint_background(p, event.region())
+        finally:
+            p.end()
+
+    def paint_background(self, p, region):
         p.fillRect(self.rect(), QColor("#05070b" if self.mode in ("particles", "particles_prerender") else "#0b0e14"))
         if self.mode in ("image", "system") and not self.image.isNull():
             if self.cached.isNull():
@@ -168,7 +217,7 @@ class BackgroundSurface(QWidget):
                 p.drawImage(self.rect(), self.cached)
                 p.fillRect(self.rect(), QColor(7, 10, 17, 175))
         elif self.mode == "particles_prerender":
-            self.prerender.paint(p, event.region())
+            self.prerender.paint(p, region)
         elif self.mode == "particles":
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             t = self.particle_elapsed() / 1000
@@ -181,7 +230,6 @@ class BackgroundSurface(QWidget):
                 particle_color.setAlpha(90 + int(55 * math.sin(t + phase)))
                 p.setBrush(particle_color)
                 p.drawEllipse(QRectF(xx, yy, radius * 2, radius * 2))
-        p.end()
 
 
 class BackgroundSettings(QWidget):

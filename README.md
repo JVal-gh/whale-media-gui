@@ -4,6 +4,8 @@
 
 [English](README.md) | [Español](README.es.md)
 
+[Version 0.0.3](CHANGELOG.md#v003) includes a Debian installer and optional OpenGL acceleration under **Options → Interface**.
+
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
 ## Features
@@ -15,15 +17,21 @@ Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Pyt
 - **Text entry:** A reusable on-screen keyboard with controller navigation, symbols and editing.
 - **System:** Storage indicators, an integrated image browser, Spanish and English interface languages, and confirmation screens for power actions.
 
-## Requirements
+## Installation
+
+From the project directory in a Debian 13 XFCE/X11 terminal, run as your desktop user with sudo access.
+
+```bash
+bash install.sh
+```
+
+Open **Whale Media GUI** from Applications or the desktop. The installer sets up Blueman, BlueZ, the Xbox monitor, OpenGL, Firefox ESR and Moonlight. It prepares the automount helper without choosing a disk. Use `bash install.sh --dry-run` to simulate APT, `--without-moonlight` to skip Flatpak or `--jellyfin-url http://server:8096` to specify your existing server on first install. See [dependencies.md](dependencies.md) for details.
+
+## Manual setup
 
 Debian with an X11/XFCE session is the supported environment. The main dependencies are Python 3.11+, PySide6, python3-evdev, BlueZ, python3-dbus, python3-gi, X11/XTest libraries and x11-utils. Additional integration may require systemd, xdg-utils, XFCE settings and session tools, BlueZ OBEX and audio utilities.
 
-See [dependencies.md](dependencies.md) for installation commands and the Debian package list. Moonlight, Jellyfin and other external services are optional and must be configured separately.
-
-```bash
-sudo apt install python3-pyside6.qtwidgets python3-evdev python3-dbus python3-gi bluez x11-utils libx11-6 libxtst6
-```
+For a manual installation, follow [dependencies.md](dependencies.md).
 
 ## Run
 
@@ -35,7 +43,7 @@ Use the D-pad or stick to navigate, A to select and B to go back. F11 toggles fu
 
 ## Configuration
 
-Edit `config/defaults.toml` for application commands and URLs. The tile manager can also configure commands and executables from the interface. Power commands using `sudo -n` require a restricted sudoers rule.
+Edit `~/.config/media-center-ui/defaults.toml` after installation or `config/defaults.toml` when running from source. Use the tile manager for saved commands and URLs. Power actions use the session's system authorization policy.
 
 The passive Xbox monitor is provided in `packaging/systemd/whale-controller-monitor.service`. Review its project path before installing it as a user service. Input access requires appropriate permissions on the controller's event devices.
 

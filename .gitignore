@@ -12,3 +12,4 @@ venv/
 build/
 dist/
 .pytest_cache/
+src/media_center/ui/_qt_gl/

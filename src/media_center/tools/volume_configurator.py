@@ -125,8 +125,7 @@ class Configurator(QWidget):
             QMessageBox.warning(self, "SSD", str(exc))
 
 
-if __name__ == "__main__":
-    app = QApplication(sys.argv)
+def setup_style(app):
     from media_center.i18n import InterfaceLanguage
     from media_center.ui.accent import themed_stylesheet
     app.interface_language = InterfaceLanguage(app)
@@ -145,6 +144,14 @@ if __name__ == "__main__":
             QMessageBox QPushButton { background: #252f43; color: #ffffff;
                 border: 2px solid #91adff; border-radius: 10px; padding: 8px 18px; }
         """))
-    window = Configurator()
-    window.show()
+
+
+if __name__ == "__main__":
+    from media_center.ui.graphics import graphics_startup
+    with graphics_startup() as renderer:
+        app = QApplication(sys.argv)
+        app.setProperty("renderer", renderer)
+        setup_style(app)
+        window = Configurator()
+        window.show()
     sys.exit(app.exec())

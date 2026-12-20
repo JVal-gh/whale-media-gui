@@ -9,13 +9,13 @@ DEFAULTS: dict[str, Any] = {
     "ui": {"fullscreen": True, "accent": "#88a9ff"},
     "apps": {
         "moonlight": ["flatpak", "run", "com.moonlight_stream.Moonlight"],
-        "jellyfin_url": "http://media-srv:8096",
+        "jellyfin_url": "http://localhost:8096",
         "bluetooth": ["blueman-manager"],
         "settings": ["xfce4-settings-manager"],
     },
     "system": {
-        "poweroff": ["pkexec", "systemctl", "poweroff"],
-        "reboot": ["pkexec", "systemctl", "reboot"],
+        "poweroff": ["/usr/bin/systemctl", "poweroff"],
+        "reboot": ["/usr/bin/systemctl", "reboot"],
     },
 }
 

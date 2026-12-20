@@ -6,10 +6,10 @@ accent = "#88a9ff"
 # Flatpak ID habitual de Moonlight. Ajustar si la instalación usa otro ID.
 moonlight = ["flatpak", "run", "com.moonlight_stream.Moonlight"]
 # Ajusta la URL al puerto publicado por el contenedor Jellyfin.
-jellyfin_url = "http://media-srv:8096"
+jellyfin_url = "http://localhost:8096"
 bluetooth = ["blueman-manager"]
 settings = ["xfce4-settings-manager"]
 
 [system]
-poweroff = ["sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "poweroff"]
-reboot = ["sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "reboot"]
+poweroff = ["/usr/bin/systemctl", "poweroff"]
+reboot = ["/usr/bin/systemctl", "reboot"]

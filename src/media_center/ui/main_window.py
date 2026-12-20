@@ -38,6 +38,7 @@ from .card_icon import card_icon
 from .battery_indicator import BatteryIndicator
 from .system_settings import SystemSettings
 from .background import BackgroundSurface, BackgroundSettings
+from .graphics import requested
 from .controller_symbols import controller_chord
 from .bluetooth_dialog import BluetoothDialog
 from .text_keyboard import KeyboardOverlay
@@ -291,12 +292,14 @@ class ThemeTile(QFrame):
         super().mousePressEvent(event)
 
 
-APP_ITEMS = (
+DEFAULT_APP_ITEMS = (
     ("◉", "Moonlight", "Conéctate a tu PC gaming", True),
-    ("brand:jellyfin", "Jellyfin" "Películas y series", False),
+    ("brand:jellyfin", "Jellyfin", "Películas y series", False),
     ("⌁", "Bluetooth", "Mando y dispositivos", False),
     ("▣", "Ver escritorio", "Ver el escritorio de XFCE", False),
 )
+
+APP_ITEMS = DEFAULT_APP_ITEMS
 
 def tile_catalog_path() -> Path:
     return Path.home() / ".config" / "media-center-ui" / "tiles.json"
@@ -332,7 +335,7 @@ def load_tile_catalog(config) -> list[dict]:
         pass
     return normalize([{"id": f"builtin-{i}", "icon": icon, "name": name, "description": desc,
              "type": "builtin", "value": ("moonlight", "jellyfin", "bluetooth", "desktop")[i]}
-            for i, (icon, name, desc, _hero) in enumerate(APP_ITEMS)])
+            for i, (icon, name, desc, _hero) in enumerate(DEFAULT_APP_ITEMS)])
 
 
 def save_tile_catalog(items: list[dict]) -> None:
@@ -1102,6 +1105,18 @@ class ThemeOptionsDialog(QDialog):
             interface_row.addWidget(tile)
         interface_row.addStretch(1)
         interface_layout.addLayout(interface_row)
+        self.graphics_check = QCheckBox("Aceleración por hardware")
+        self.graphics_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.graphics_check.setChecked(requested())
+        self.graphics_check.clicked.connect(self.toggle_graphics)
+        interface_layout.addWidget(self.graphics_check, 0, Qt.AlignmentFlag.AlignLeft)
+        self.graphics_status = QLabel(QApplication.instance().property("renderer") or "CPU")
+        self.graphics_status.setObjectName("subtitle")
+        interface_layout.addWidget(self.graphics_status)
+        self.graphics_hint = QLabel("Los cambios se aplicarán al reiniciar Whale.")
+        self.graphics_hint.setObjectName("hint")
+        interface_layout.addWidget(self.graphics_hint)
+        self.interface_column = 0
         interface_layout.addStretch(1)
         self._focus_interface()
         self.pages.addWidget(self.interface_page)
@@ -1256,7 +1271,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.2b", "Creador: JVal-gh", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.3", "Creador: JVal-gh", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -1472,7 +1487,12 @@ class ThemeOptionsDialog(QDialog):
             self.color_controls()[target].setFocus()
             return
         if self.pages.currentWidget() is self.interface_page:
-            if dx:
+            if dy > 0 and self.interface_index < len(self.interface_tiles):
+                self.interface_column = self.interface_index
+                self.interface_index = len(self.interface_tiles)
+            elif dy < 0 and self.interface_index == len(self.interface_tiles):
+                self.interface_index = self.interface_column
+            elif dx and self.interface_index < len(self.interface_tiles):
                 self.interface_index = max(0, min(len(self.interface_tiles) - 1, self.interface_index + (1 if dx > 0 else -1)))
             self._focus_interface()
             return
@@ -1614,10 +1634,24 @@ class ThemeOptionsDialog(QDialog):
     def _focus_interface(self):
         for index, tile in enumerate(self.interface_tiles):
             tile.set_focused(index == self.interface_index)
+        self.graphics_check.setProperty("chosen", self.interface_index == len(self.interface_tiles))
+        self.graphics_check.style().unpolish(self.graphics_check)
+        self.graphics_check.style().polish(self.graphics_check)
+        self.graphics_check.update()
         if self.pages.currentWidget() is self.interface_page:
             self.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def toggle_graphics(self, enabled):
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("graphics/accelerated", enabled)
+        settings.sync()
+        self.interface_index = len(self.interface_tiles)
+        self._focus_interface()
+
     def open_interface_choice(self, index):
+        if index == len(self.interface_tiles):
+            self.graphics_check.click()
+            return
         self.interface_index = index
         self._focus_interface()
         if index == 0:
@@ -2755,7 +2789,8 @@ class MainWindow(QMainWindow):
         def launch():
             self.cursor_visibility.set_hidden(False)
             self.unsetCursor()
-            success = self.service.launch(["firefox", "--no-remote", "--profile", str(profile), "--kiosk", url])
+            browser = shutil.which("firefox") or "firefox-esr"
+            success = self.service.launch([browser, "--no-remote", "--profile", str(profile), "--kiosk", url])
             if success:
                 self.kiosk_process = self.service.last_process
                 self.controller.enter_desktop()

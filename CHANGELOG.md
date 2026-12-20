@@ -1,5 +1,25 @@
 # Changelog / Historial
 
+## v0.0.3
+
+### English
+
+- Install Whale on Debian 13 with XFCE/X11 using `bash install.sh`. The installer sets up desktop shortcuts, Blueman, BlueZ, OBEX, Bluetooth audio, Firefox ESR and optional Moonlight. It preserves existing preferences and tiles on updates.
+- Register the Xbox connection monitor as a systemd user service and limit the new udev rules to Xbox and Microsoft joystick events on the active seat.
+- Enable OpenGL window composition and GPU rendering for both particle backgrounds on supported hardware. Change the setting under Options → Interface and restart Whale. Software rendering remains available.
+- Fix first launch without a saved tile catalog. Support Firefox ESR in kiosk mode and allow a custom Jellyfin URL at installation.
+- Prepare volume automount without changing fstab during installation. When run through sudo, the configurator uses the invoking user's IDs for filesystems that need them.
+- Use the session's authorization policy for power actions and update both installation guides.
+
+### Español
+
+- Instala Whale en Debian 13 con XFCE/X11 mediante `bash install.sh`. El instalador configura accesos directos, Blueman, BlueZ, OBEX, audio Bluetooth, Firefox ESR y Moonlight opcional. Al actualizar conserva los ajustes y los tiles existentes.
+- Registra el monitor de conexión Xbox como servicio de usuario de systemd y limita las nuevas reglas udev a los mandos Xbox y Microsoft de la sesión local activa.
+- Activa la composición de ventanas con OpenGL y el renderizado por GPU de ambos fondos de partículas en equipos compatibles. El ajuste se cambia en Opciones → Interfaz y se aplica al reiniciar Whale. Se mantiene la alternativa por CPU.
+- Corrige el primer arranque sin un catálogo de tiles guardado. Admite Firefox ESR en modo kiosco y permite indicar la URL de Jellyfin durante la instalación.
+- Prepara el automontaje sin modificar fstab al instalar. Al aplicar la configuración con sudo, el asistente usa los identificadores del usuario que lo ejecuta cuando el sistema de archivos los requiere.
+- Usa los permisos de la sesión para apagar y reiniciar el equipo y actualiza las guías de instalación en ambos idiomas.
+
 ## v0.0.2b
 
 ### English

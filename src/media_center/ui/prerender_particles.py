@@ -1,6 +1,6 @@
 import math
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 
 from .accent import accent_tint
@@ -41,7 +41,7 @@ class PrerenderParticles:
                 painter.end()
                 self.sprites[size, level] = pixmap
 
-    def advance(self, elapsed, width, height):
+    def advance(self, elapsed, width, height, *, full_frame=False):
         if width < 1 or height < 1:
             return QRegion()
         if elapsed >= self.next_color_check:
@@ -59,15 +59,17 @@ class PrerenderParticles:
             sprite = self.sprites[size, level]
             rect = QRect(xx - 1, yy - 1, sprite.width(), sprite.height())
             positions.append((rect, sprite))
-            dirty |= QRegion(rect)
-        dirty |= self.previous
-        self.previous = QRegion()
-        for rect, _ in positions:
-            self.previous |= QRegion(rect)
+            if not full_frame:
+                dirty |= QRegion(rect)
         self.positions = positions
+        if full_frame:
+            return
+        current = QRegion(dirty)
+        dirty |= self.previous
+        self.previous = current
         return dirty
 
     def paint(self, painter, region):
         for rect, sprite in self.positions:
-            if region.intersects(rect):
-                painter.drawPixmap(QPoint(rect.x(), rect.y()), sprite)
+            if region is None or region.intersects(rect):
+                painter.drawPixmap(rect.topLeft(), sprite)

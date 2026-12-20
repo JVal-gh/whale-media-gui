@@ -3,7 +3,7 @@ Description=Whale Media GUI Xbox connection monitor
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/media-center-ui/src/media_center/input/controller_monitor.py
+ExecStart=/usr/bin/python3 "%h/.local/share/whale-media-gui/current/src/media_center/input/controller_monitor.py"
 Restart=always
 RestartSec=2
 RuntimeDirectory=whale-controller

@@ -4,6 +4,8 @@
 
 [English](README.md) | [Español](README.es.md)
 
+La [versión 0.0.3](CHANGELOG.md#v003) incluye un instalador para Debian y aceleración OpenGL configurable desde **Opciones → Interfaz**.
+
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
 ## Funcionalidades
@@ -15,15 +17,21 @@ Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFC
 - **Texto:** teclado en pantalla reutilizable con navegación mediante mando, símbolos y edición.
 - **Sistema:** indicadores de almacenamiento, explorador integrado de imágenes, interfaz en español e inglés y confirmación de acciones de energía.
 
-## Requisitos
+## Instalación
+
+Desde el directorio del proyecto, abre una terminal de XFCE/X11 en Debian 13. Usa tu cuenta habitual con acceso a sudo.
+
+```bash
+bash install.sh
+```
+
+Abre **Whale Media GUI** desde Aplicaciones o el escritorio. El instalador configura Blueman, BlueZ, el monitor Xbox, OpenGL, Firefox ESR y Moonlight. Prepara el asistente de automontaje sin elegir un disco. Usa `bash install.sh --dry-run` para simular APT, `--without-moonlight` para omitir Flatpak o `--jellyfin-url http://servidor:8096` para indicar tu servidor en la primera instalación. Más detalles en [dependencies.md](dependencies.md).
+
+## Instalación manual
 
 El entorno compatible es Debian con una sesión X11/XFCE. Las dependencias principales son Python 3.11+, PySide6, python3-evdev, BlueZ, python3-dbus, python3-gi, las bibliotecas X11/XTest y x11-utils. La integración puede requerir systemd, xdg-utils, herramientas de ajustes y sesión de XFCE, BlueZ OBEX y utilidades de audio.
 
-Consulta [dependencies.md](dependencies.md) para ver los paquetes y comandos de instalación de Debian. Moonlight, Jellyfin y otros servicios externos son opcionales y se configuran por separado.
-
-```bash
-sudo apt install python3-pyside6.qtwidgets python3-evdev python3-dbus python3-gi bluez x11-utils libx11-6 libxtst6
-```
+Para instalar manualmente, sigue los pasos de [dependencies.md](dependencies.md).
 
 ## Ejecución
 
@@ -35,7 +43,7 @@ La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. F11 alte
 
 ## Configuración
 
-Edita `config/defaults.toml` para configurar comandos y direcciones. El gestor de tiles también permite configurar comandos y ejecutables desde la interfaz. Los comandos de energía que usan `sudo -n` requieren una regla sudoers limitada.
+Edita `~/.config/media-center-ui/defaults.toml` tras instalar o `config/defaults.toml` si ejecutas desde el código fuente. Usa el gestor de tiles para los comandos y direcciones guardados. Las acciones de energía utilizan los permisos de la sesión.
 
 El monitor pasivo del mando está en `packaging/systemd/whale-controller-monitor.service`. Revisa la ruta del proyecto antes de instalarlo como servicio de usuario. El acceso al mando requiere permisos adecuados sobre sus dispositivos de entrada.
 
