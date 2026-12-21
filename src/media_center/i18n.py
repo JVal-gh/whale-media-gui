@@ -147,10 +147,19 @@ Esta opción requiere iniciar Whale en X11.|This option requires running Whale o
 No se pudo solicitar la apertura de Moonlight.|Could not request Moonlight to open.
 Moonlight se cerró por un error. Puedes volver a abrirlo.|Moonlight stopped unexpectedly. You can try opening it again.
 EGLFS no pudo iniciar. Whale está en modo X11.|EGLFS failed to start. Whale is running in X11 mode.
+Modo seguro X11|X11 failsafe
+Forzar el modo X11-Fallback|Force X11-Fallback mode
+Volver a Whale|Return to Whale
+Volver al modo original|Return to the original mode
+No se pudo iniciar el modo X11-Fallback.|Could not start X11-Fallback mode.
+El modo X11-Fallback requiere iniciar Whale con el supervisor.|X11-Fallback mode requires launching Whale with the supervisor.
+Whale ya está en modo X11.|Whale is already running on X11.
 No se pudo abrir el escritorio XFCE.|Could not open the XFCE desktop.
 XFCE se cerró por un error. Puedes volver a abrirlo.|XFCE exited with an error. You can reopen it.
+No se pudo cerrar XFCE.|Could not log out of XFCE.
 Usa Cerrar para salir de Whale en EGLFS.|Use Close to exit Whale on EGLFS.
 La configuración de volúmenes requiere X11.|Volume configuration requires X11.
+No se pudo abrir Volumen de automontaje.|Could not open Automatic Mount Volume.
 MEDIA  /  OPCIONES|MEDIA  /  OPTIONS
 MEDIA  /  OPCIONES  /  TEMAS|MEDIA  /  OPTIONS  /  THEMES
 MEDIA  /  OPCIONES  /  ALMACENAMIENTO|MEDIA  /  OPTIONS  /  STORAGE

@@ -15,7 +15,7 @@ import tempfile
 
 from .handoff import (
     ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
-    RETURN_ERROR_ENV, RETURN_TILE_ENV, X11_RECOVERY_ENV,
+    RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
 from .xfce_session import XfceSession
 
@@ -187,14 +187,39 @@ def run_moonlight() -> int:
     return supervise(command, "Moonlight on Cage", env=env)
 
 
+def run_action(actions, action: str) -> int:
+    try:
+        return actions[action]()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        LOG.error("Unable to start %s: %s", action, error)
+        return 1
+
+
 def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None) -> int:
     with tempfile.TemporaryDirectory(prefix="whale-handoff-") as directory:
         request = Path(directory) / "session.json"
         whale_env = os.environ | {REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)}
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
+        returning_from_failsafe = False
         while True:
-            if platform == "eglfs":
+            if returning_from_failsafe:
+                try:
+                    result = supervise(
+                        whale_command, f"Whale on {platform}", env=whale_env,
+                        handoff_status=HANDOFF_EXIT_STATUS,
+                        startup_timeout=recovery.timeout if recovery else 15,
+                    )
+                except StartupFailed as error:
+                    LOG.warning("Original mode could not display Whale: %s. Reopening X11-Fallback", error)
+                    result = run_action(actions, "failsafe")
+                    if result == RETURN_FROM_FAILSAFE_STATUS:
+                        continue
+                    if result and recovery and recovery.recover_lightdm:
+                        return restore_lightdm()
+                    return result
+                returning_from_failsafe = False
+            elif platform == "eglfs":
                 result = launch_eglfs(whale_command, env=whale_env, handoff_status=HANDOFF_EXIT_STATUS,
                                       recovery=recovery)
             else:
@@ -215,16 +240,20 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
             except (OSError, ValueError) as error:
                 LOG.error("Invalid session handoff: %s", error)
                 return 1
-            try:
-                result = actions[action]()
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                LOG.error("Unable to start %s: %s", action, error)
-                result = 1
+            result = run_action(actions, action)
+            if action == "failsafe" and result == RETURN_FROM_FAILSAFE_STATUS:
+                LOG.info("Returning from X11 failsafe to Whale on %s", platform)
+                whale_env.pop(RETURN_ERROR_ENV, None)
+                whale_env.pop(RETURN_TILE_ENV, None)
+                returning_from_failsafe = True
+                continue
             if result:
                 LOG.warning("Returning to Whale after %s exit status %s", action, result)
                 whale_env[RETURN_ERROR_ENV] = action
             else:
                 whale_env.pop(RETURN_ERROR_ENV, None)
+                if action == "failsafe":
+                    return 0
             whale_env[RETURN_TILE_ENV] = tile_id
 
 
@@ -256,9 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.config is not None:
         base_command.extend(["--config", args.config])
     command = [*base_command, "--platform", args.platform]
+    x11_command = [*base_command, "--platform", "xcb"]
     recovery = None
     if args.fallback_x11:
-        recovery = X11Recovery([*base_command, "--platform", "xcb"], args.eglfs_retries,
+        recovery = X11Recovery(x11_command, args.eglfs_retries,
                                args.startup_timeout, recover_lightdm=args.recover_lightdm)
     actions = {}
     try:
@@ -278,6 +308,13 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as error:
                 parser.error(str(error))
             actions["xfce"] = lambda: xfce.run(supervise)
+            actions["volumes"] = lambda: xfce.run(supervise, volumes=True)
+            actions["failsafe"] = lambda: xfce.run(supervise, failsafe=x11_command)
+        elif recovery and os.environ.get("DISPLAY"):
+            actions["failsafe"] = lambda: supervise(
+                x11_command, "Whale X11 failsafe", env=os.environ | {X11_FAILSAFE_ENV: "1"},
+                handoff_status=RETURN_FROM_FAILSAFE_STATUS,
+            )
         if actions:
             return run_session_handoffs(command, args.platform, actions, recovery)
         if args.platform == "eglfs":

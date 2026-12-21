@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión experimental 0.0.10](CHANGELOG.md#v0010-experimental) añade [XFCE bajo demanda](docs/SUPERVISOR.md#xfce-on-demand). El retorno a Whale se verificó en VNC `:2`. Queda pendiente la prueba en la TV.
+La [versión 0.0.10](CHANGELOG.md#v0010) añade el [supervisor de Whale](docs/SUPERVISOR.md), XFCE bajo demanda y la recuperación manual a X11. La rama principal anterior está disponible como `legacy`.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 

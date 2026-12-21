@@ -29,7 +29,7 @@ packages=(
     python3-evdev python3-dbus python3-gi gir1.2-glib-2.0 gir1.2-atspi-2.0 at-spi2-core qt6-qpa-plugins
     blueman bluez bluez-obexd upower pulseaudio-utils dbus-user-session
     libx11-6 libxtst6 libxfixes3 x11-utils iproute2 util-linux xdg-utils xdg-user-dirs
-    xfce4-settings xfce4-session xfce4-terminal xfconf polkitd mate-polkit
+    xfce4-settings xfce4-session xfce4-terminal xfwm4 xfconf polkitd mate-polkit
     fonts-dejavu-core fonts-noto-color-emoji firefox-esr desktop-file-utils
     udev libgl1 libgl1-mesa-dri ntfs-3g libglib2.0-bin
 )
@@ -108,6 +108,7 @@ if [[ -L $app/current ]]; then
 fi
 ln -sfnT "$stage" "$app/current"
 install -m 755 packaging/whale-media-gui "$HOME/.local/bin/"
+install -m 755 packaging/whale-volume-configurator "$HOME/.local/bin/"
 if [[ -f $units/$unit ]] && ! cmp -s "$units/$unit" packaging/systemd/"$unit"; then
     cp -n "$units/$unit" "$units/$unit.before-whale"
 fi
@@ -128,10 +129,15 @@ Terminal=false
 Categories=AudioVideo;Player;
 EOF
 desktop-file-validate "$entry"
+PYTHONPATH="$stage/src" /usr/bin/python3 -m media_center.volume_launch "$apps" "$HOME/.local/bin/whale-volume-configurator"
+volume_entry="$apps/whale-volume-configurator.desktop"
+desktop-file-validate "$volume_entry"
 desktop=$(xdg-user-dir DESKTOP)
 if [[ -d $desktop && $desktop != "$HOME" ]]; then
     install -m 755 "$entry" "$desktop/"
     gio set "$desktop/whale-media-gui.desktop" metadata::trusted true 2>/dev/null || true
+    install -m 755 "$volume_entry" "$desktop/"
+    gio set "$desktop/whale-volume-configurator.desktop" metadata::trusted true 2>/dev/null || true
 fi
 if ! timeout 6 bluetoothctl list | grep -q .; then echo "Aviso: no se detecta un adaptador Bluetooth."; fi
 echo "Whale instalado. Ábrelo desde Aplicaciones o ejecuta ~/.local/bin/whale-media-gui"

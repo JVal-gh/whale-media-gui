@@ -41,6 +41,10 @@ If using a virtual environment, create it with `--system-site-packages` to acces
 
 ## Optional integrations
 
+### Native supervisor
+
+For EGLFS with on-demand XFCE and manual X11 fallback, install `xinit`, `xauth`, `xserver-xorg`, `xfwm4` and `dbus-daemon`. Use `xserver-xephyr` for nested X11 tests or `cage` and `flatpak` for the optional Moonlight handoff. See [Whale supervisor](docs/SUPERVISOR.md) for the launch commands and local VT requirements.
+
 ### Experimental Qt Quick carousel
 
 To test the accelerated carousel, install `python3-pyside6.qtquickwidgets` and its Debian dependencies. In **Options → Interface**, enable **Experimental Qt Quick carousel** and restart Whale. Uncheck it and restart to restore the normal carousel. The setting is off on new installs. `WHALE_QUICK_CAROUSEL=1` can override it for one launch. The experiment keeps the existing tile selection, order, controller navigation and launch logic, and replaces only the ribbon drawing.
@@ -98,6 +102,8 @@ systemctl --user status whale-controller-monitor.service
 ```
 
 ## Español
+
+Para EGLFS con XFCE bajo demanda y recuperación manual a X11, instala `xinit`, `xauth`, `xserver-xorg`, `xfwm4` y `dbus-daemon`. Usa `xserver-xephyr` para pruebas X11 anidadas o `cage` y `flatpak` para la apertura opcional de Moonlight. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para los comandos y requisitos de la consola local.
 
 La apertura automática del teclado usa AT-SPI y X11. Para actualizar una instalación manual, ejecuta `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core x11-utils`.
 

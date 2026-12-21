@@ -23,6 +23,7 @@ class DesktopInput:
         self.x.XOpenDisplay.restype = ptr
         self.x.XCloseDisplay.argtypes = [ptr]
         self.x.XFlush.argtypes = [ptr]
+        self.x.XSync.argtypes = [ptr, ctypes.c_int]
         self.x.XStringToKeysym.argtypes = [ctypes.c_char_p]
         self.x.XStringToKeysym.restype = ctypes.c_ulong
         self.x.XKeysymToKeycode.argtypes = [ptr, ctypes.c_ulong]
@@ -58,6 +59,9 @@ class DesktopInput:
             if shift and shift_code:
                 self.xt.XTestFakeKeyEvent(self.display, shift_code, 0, 0)
             self.x.XFlush(self.display)
+
+    def sync(self):
+        self.x.XSync(self.display, 0)
 
     def paste(self):
         # Terminal emulators normally reserve Ctrl+Shift+V for clipboard paste.

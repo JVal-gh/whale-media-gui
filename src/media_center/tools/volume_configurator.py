@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QLabel, QLineEdit,
+    QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 from media_center.input.controller import Controller
@@ -32,7 +32,7 @@ def devices():
 
 
 class Configurator(QWidget):
-    def __init__(self, scale=1.0):
+    def __init__(self, scale=1.0, *, fullscreen=False):
         super().__init__()
         self.setObjectName("root")
         self.setWindowTitle("Media Center · SSD")
@@ -43,7 +43,10 @@ class Configurator(QWidget):
         layout.setSpacing(16)
         title = QLabel("Volumen de automontaje")
         title.setObjectName("title")
-        layout.addWidget(title)
+        heading = QHBoxLayout()
+        heading.addWidget(title)
+        heading.addStretch()
+        layout.addLayout(heading)
         subtitle = QLabel("Selecciona un volumen y configura su montaje automático.")
         subtitle.setObjectName("subtitle")
         layout.addWidget(subtitle)
@@ -66,6 +69,11 @@ class Configurator(QWidget):
         self.apply_button.clicked.connect(self.apply)
         layout.addWidget(self.apply_button)
         self.controls = [self.disk, self.uuid, self.mount, refresh, save, self.apply_button]
+        if fullscreen:
+            back = QPushButton("Volver")
+            back.clicked.connect(self.close)
+            heading.addWidget(back)
+            self.controls.append(back)
         self.focus_index = 0
         self.keyboard_dialog = None
         self.keyboard = None
@@ -278,11 +286,15 @@ def setup_style(app, scale=1.0):
 if __name__ == "__main__":
     from media_center.ui.graphics import graphics_startup
     with graphics_startup() as renderer:
-        app = QApplication(sys.argv)
+        fullscreen = "--fullscreen" in sys.argv[1:]
+        app = QApplication([arg for arg in sys.argv if arg != "--fullscreen"])
         app.setProperty("renderer", renderer)
         geometry = app.primaryScreen().geometry()
         scale = max(0.75, min(2.0, geometry.width() / 1920, geometry.height() / 1080))
         setup_style(app, scale)
-        window = Configurator(scale)
-        window.show()
+        window = Configurator(scale, fullscreen=fullscreen)
+        if fullscreen:
+            window.showFullScreen()
+        else:
+            window.show()
     sys.exit(app.exec())

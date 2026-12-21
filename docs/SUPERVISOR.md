@@ -25,11 +25,27 @@ PYTHONPATH=src python3 -m media_center.supervisor --platform xcb \
   --xfce-nested --config config/defaults.toml
 ~~~
 
-Open **View desktop** and choose **Log Out** in the nested XFCE session to return. Xephyr uses a separate X display, and the nested XFCE configuration and cache are temporary. To roll back, relaunch the supervisor without the XFCE option. A regular X11 launch continues to use the existing desktop integration.
+Open **View desktop** and press **Ctrl + Alt + M** to open Whale's floating menu. Use the arrow keys and **Enter** to choose **Return to Media Center** or the on-screen keyboard. In a local XFCE session, **View + Menu** opens the same menu, the D-pad moves the selection, and **A** confirms it. XFCE's **Log Out** action also returns to Whale.
+
+The floating menu stays open until one of its two actions is chosen. After opening the on-screen keyboard, click another text field or use Tab and Shift+Tab to change the destination. Esc closes the on-screen keyboard.
+
+The temporary XFCE desktop shows Whale's shortcut hint and moves it to the bottom-right corner after three seconds. Native on-demand X11 sessions use 2× UI scaling for GTK and Qt, including the volume configurator. The Xephyr test session uses its usual scale.
+
+Xephyr uses a separate X display with temporary XFCE settings. The nested mode leaves physical controller capture to the host session. To roll back, relaunch the supervisor without the XFCE option. A regular X11 launch continues to use the existing desktop integration.
 
 The NUC test in VNC `:2` opened a real nested XFCE desktop, logged out, and verified that Whale returned with **View desktop** selected. Simulated failures of the X server and the XFCE session both returned to the same tile with an error. The test also checked that the nested X server and its display socket were gone after closing.
 
+A separate isolated VNC run verified that **Ctrl + Alt + M** opens the menu and the arrow keys and **Enter** return to the selected tile in Whale. It also checked that clicking outside leaves the menu open, that text goes to the field clicked with the on-screen keyboard open, and that XFCE lists the installed applications.
+
+## Automatic mount volume
+
+The temporary XFCE desktop includes **Automatic Mount Volume** in Applications. The Debian installer also adds the shortcut to Applications and to the user's desktop directory when available.
+
+With the on-demand supervisor enabled, selecting **Automatic Mount Volume** in Whale's Options opens a separate X11 session containing only the full-screen configurator and `xfwm4`. Close it with **Back**, **Esc**, or Xbox **B** to return to the same option in Whale. An isolated VNC test verified both the shortcut and the full-screen return.
+
 ## EGLFS startup recovery
+
+**Options → X11 failsafe** forces the X11 fallback manually. With `--xfce-on-demand`, the supervisor starts a dedicated X11 session and shows the **X11-Fallback** indicator in Whale. If the supervisor is using `--fallback-x11` with an inherited X display, it can reuse that display. In the forced session, **Options → Return to Whale** restarts the original mode. Closing Whale ends the supervised run.
 
 When an X11 session is available for recovery, launch the supervisor with the display and authentication environment for that session:
 

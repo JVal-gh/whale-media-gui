@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+cd "$HOME/.local/share/whale-media-gui/current"
+export PYTHONPATH="$PWD/src"
+exec /usr/bin/python3 -m media_center.tools.volume_configurator "$@"

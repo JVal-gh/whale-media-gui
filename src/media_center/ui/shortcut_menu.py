@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt, Signal, QObject, QTimer, QMimeData, QByteArray
+from PySide6.QtCore import Qt, Signal, QObject, QTimer, QMimeData, QByteArray, QEvent
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 from PySide6.QtGui import QPainter, QRadialGradient, QColor, QPen
 from PySide6.QtCore import QRectF
@@ -34,13 +34,15 @@ class ShortcutMenu(QWidget):
     keyboard_opened = Signal()
     keyboard_closed = Signal()
 
-    def __init__(self, scale=1):
+    def __init__(self, scale=1, *, require_choice=False):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
                          Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.WindowStaysOnTopHint |
                          Qt.WindowType.X11BypassWindowManagerHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("shortcutMenu")
+        self.require_choice = require_choice
+        self.pressed_choice = None
         self.menu_scale = scale * (1 + 0.25 * max(0, scale - 1))
         self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
 
@@ -102,6 +104,7 @@ class ShortcutMenu(QWidget):
         self.screen_area = screen.availableGeometry()
         self.in_keyboard = False
         self.index = 0
+        self.pressed_choice = None
         self.keyboard.hide()
         self.header.show()
         for b in self.buttons:
@@ -111,11 +114,24 @@ class ShortcutMenu(QWidget):
         self.show()
         self.raise_()
         self.grabKeyboard()
+        if self.require_choice:
+            self.grabMouse()
 
     def hideEvent(self, event):
         if QWidget.keyboardGrabber() is self:
             self.releaseKeyboard()
+        if QWidget.mouseGrabber() is self:
+            self.releaseMouse()
         super().hideEvent(event)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.KeyPress and self.in_keyboard:
+            if event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
+                backwards = (event.key() == Qt.Key.Key_Backtab
+                             or event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self.typed.emit("Shift+Tab" if backwards else "Tab")
+                return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
         directions = {
@@ -128,9 +144,26 @@ class ShortcutMenu(QWidget):
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.activate_focused()
         elif key == Qt.Key.Key_Escape:
-            self.close_panel()
+            self.cancel()
         else:
             super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        if QWidget.mouseGrabber() is self and event.button() == Qt.MouseButton.LeftButton:
+            self.pressed_choice = self.childAt(event.position().toPoint())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if QWidget.mouseGrabber() is self and event.button() == Qt.MouseButton.LeftButton:
+            choice = self.childAt(event.position().toPoint())
+            if choice in self.buttons and choice is self.pressed_choice:
+                choice.click()
+            self.pressed_choice = None
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
     def position(self):
         area = self.screen_area
@@ -144,8 +177,8 @@ class ShortcutMenu(QWidget):
             self.move(area.right() - self.width() - 20, area.bottom() - self.height() - 20)
 
     def open_keyboard(self):
-        if QWidget.keyboardGrabber() is self:
-            self.releaseKeyboard()
+        if QWidget.mouseGrabber() is self:
+            self.releaseMouse()
         self.layout.setContentsMargins(16, 8, 16, 16)
         self.in_keyboard = True
         self.keyboard_opened.emit()
@@ -156,6 +189,7 @@ class ShortcutMenu(QWidget):
         self.keyboard.begin("", "Teclado")
         self.position()
         self.raise_()
+        self.grabKeyboard()
 
     def mark(self):
         for i, button in enumerate(self.buttons):
@@ -182,6 +216,10 @@ class ShortcutMenu(QWidget):
         self.hide()
         self.closed.emit()
 
+    def cancel(self):
+        if self.in_keyboard or not self.require_choice:
+            self.close_panel()
+
     def request_return(self):
         self.close_panel()
         self.return_requested.emit()
@@ -193,6 +231,7 @@ class ExternalTextSender(QObject):
     def __init__(self, desktop_provider, parent=None):
         super().__init__(parent)
         self.desktop_provider = desktop_provider
+        self.keyboard_panel = None
         self.queue = []
         self.saved = None
         self.last = None
@@ -214,17 +253,29 @@ class ExternalTextSender(QObject):
             self.queue.clear()
             return
         value = self.queue.pop(0)
-        if value == "BackSpace":
-            desktop.key("BackSpace")
-        else:
-            clipboard = QApplication.clipboard()
-            if self.saved is None:
-                mime = clipboard.mimeData()
-                self.saved = {fmt: bytes(mime.data(fmt)) for fmt in mime.formats()} if mime else {}
-            clipboard.setText(value)
-            self.last = value
-            desktop.paste()
-            self.restore_timer.start(700)
+        panel = self.keyboard_panel
+        grabbed = panel is not None and QWidget.keyboardGrabber() is panel
+        if grabbed:
+            panel.releaseKeyboard()
+            QApplication.sync()
+        try:
+            if value in ("BackSpace", "Tab", "Shift+Tab"):
+                desktop.key("Tab" if value == "Shift+Tab" else value, shift=value == "Shift+Tab")
+            else:
+                clipboard = QApplication.clipboard()
+                if self.saved is None:
+                    mime = clipboard.mimeData()
+                    self.saved = {fmt: bytes(mime.data(fmt)) for fmt in mime.formats()} if mime else {}
+                clipboard.setText(value)
+                self.last = value
+                desktop.paste()
+                self.restore_timer.start(700)
+            if grabbed:
+                # Dispatch the synthetic keys before grabbing input again.
+                desktop.sync()
+        finally:
+            if grabbed and panel.isVisible() and panel.in_keyboard:
+                panel.grabKeyboard()
         self.timer.start(80)
 
     def restore(self):

@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from .handoff import X11_FAILSAFE_ENV
+from .volume_launch import VOLUME_ARGS, write_shortcut
 
 
 class XfceSession:
@@ -14,7 +16,7 @@ class XfceSession:
         self.nested = nested
         server = "Xephyr" if nested else "Xorg"
         self.executables = {}
-        for name in ("xinit", "xauth", "dbus-run-session", "xfce4-session", server):
+        for name in ("xinit", "xauth", "dbus-run-session", "xfce4-session", "xfce4-session-logout", "xfwm4", server):
             executable = shutil.which(name)
             if not executable:
                 raise ValueError(f"XFCE on demand requires {name} in PATH")
@@ -28,7 +30,7 @@ class XfceSession:
                 raise ValueError("XFCE on demand requires an EGLFS launch from a local VT with XDG_VTNR")
             self.server_args = [f"vt{vt}", "-keeptty", "-novtswitch"]
 
-    def run(self, supervise) -> int:
+    def run(self, supervise, *, volumes: bool = False, failsafe: list[str] | None = None) -> int:
         display = next(
             (f":{n}" for n in range(10, 64)
              if not Path(f"/tmp/.X{n}-lock").exists()
@@ -60,30 +62,53 @@ class XfceSession:
                 shutil.copyfile(server_auth, client_auth)
                 client_auth.chmod(0o600)
 
-            env = os.environ | {"XAUTHORITY": str(client_auth), "XDG_SESSION_TYPE": "x11"}
+            env = os.environ | {
+                "XAUTHORITY": str(client_auth),
+                "XDG_SESSION_TYPE": "x11",
+                "XDG_CURRENT_DESKTOP": "XFCE",
+                "XDG_MENU_PREFIX": "xfce-",
+            }
             for name in ("SESSION_MANAGER", "WAYLAND_DISPLAY", "WAYLAND_SOCKET",
                          "QT_QPA_PLATFORM", "QT_QPA_EGLFS_INTEGRATION"):
                 env.pop(name, None)
+            if not self.nested:
+                env.update(GDK_SCALE="2", GDK_DPI_SCALE="1", QT_SCALE_FACTOR="2")
             if self.nested:
                 defaults = session_dir / "defaults"
                 defaults.mkdir()
-                for base in env.get("XDG_CONFIG_DIRS", "/etc/xdg").split(":"):
-                    xfce_defaults = Path(base) / "xfce4"
-                    if xfce_defaults.is_absolute() and xfce_defaults.is_dir():
-                        (defaults / "xfce4").symlink_to(xfce_defaults, target_is_directory=True)
-                        break
+                for resource in ("xfce4", "menus"):
+                    for base in env.get("XDG_CONFIG_DIRS", "/etc/xdg").split(":"):
+                        source = Path(base) / resource
+                        if source.is_absolute() and source.is_dir():
+                            (defaults / resource).symlink_to(source, target_is_directory=True)
+                            break
                 runtime = session_dir / "run"
                 runtime.mkdir(mode=0o700)
                 env.update(XDG_CACHE_HOME=str(session_dir / "cache"), XDG_CONFIG_HOME=str(session_dir / "config"),
                            XDG_CONFIG_DIRS=str(defaults), XDG_RUNTIME_DIR=str(runtime))
+            if not volumes and failsafe is None:
+                share = session_dir / "share"
+                write_shortcut(share / "applications", [sys.executable, *VOLUME_ARGS])
+                env["XDG_DATA_DIRS"] = f'{share}:{env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"}'
             status_path = session_dir / "status"
+            if failsafe is not None:
+                env[X11_FAILSAFE_ENV] = "1"
+                client = ["--application", executables["xfwm4"], *failsafe]
+                label = "Whale X11 failsafe"
+            elif volumes:
+                client = ["--application", executables["xfwm4"], sys.executable, *VOLUME_ARGS, "--fullscreen"]
+                label = "Volume configurator"
+            else:
+                client = ["--desktop", executables["xfce4-session"], executables["xfce4-session-logout"],
+                          "nested" if self.nested else "native"]
+                label = "XFCE"
             command = [
                 executables["xinit"], sys.executable, "-m", "media_center.xfce_session",
-                str(status_path), executables["dbus-run-session"], executables["xfce4-session"],
+                str(status_path), executables["dbus-run-session"], *client,
                 "--", self.server, display, "-nolisten", "tcp", "-auth", str(server_auth),
                 *self.server_args,
             ]
-            result = supervise(command, f"XFCE on {display}", env=env)
+            result = supervise(command, f"{label} on {display}", env=env)
             if result:
                 return result
             if not status_path.is_file():
@@ -91,10 +116,52 @@ class XfceSession:
             return int(status_path.read_text(encoding="ascii"))
 
 
+def run_desktop(xfce_session: str, logout: str, mode: str) -> int:
+    desktop = subprocess.Popen([xfce_session])
+    overlay = None
+    try:
+        try:
+            overlay = subprocess.Popen([sys.executable, "-m", "media_center.xfce_shortcuts", logout, mode])
+        except OSError as error:
+            print(f"Could not start the XFCE shortcut menu: {error}", file=sys.stderr)
+        return desktop.wait()
+    finally:
+        if overlay is not None and overlay.poll() is None:
+            overlay.terminate()
+            try:
+                overlay.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                overlay.kill()
+                overlay.wait()
+
+
+def run_application(window_manager: str, *command: str) -> int:
+    wm = subprocess.Popen([window_manager, "--compositor=off"])
+    try:
+        return subprocess.run(command).returncode
+    finally:
+        if wm.poll() is None:
+            wm.terminate()
+            try:
+                wm.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                wm.kill()
+                wm.wait()
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--desktop":
+        result = run_desktop(*sys.argv[2:])
+        raise SystemExit(128 - result if result < 0 else result)
+    if sys.argv[1] == "--application":
+        result = run_application(*sys.argv[2:])
+        raise SystemExit(128 - result if result < 0 else result)
     # xinit reports the server's status. Record the XFCE client's status separately.
-    status_path, dbus_session, xfce_session = sys.argv[1:]
-    result = subprocess.run([dbus_session, "--", xfce_session]).returncode
+    status_path, dbus_session, *client = sys.argv[1:]
+    result = subprocess.run([
+        dbus_session, "--", sys.executable, "-m", "media_center.xfce_session",
+        *client,
+    ]).returncode
     status = 128 - result if result < 0 else result
     Path(status_path).write_text(str(status), encoding="ascii")
     raise SystemExit(status)

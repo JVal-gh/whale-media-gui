@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-[Experimental version 0.0.10](CHANGELOG.md#v0010-experimental) adds [on-demand XFCE](docs/SUPERVISOR.md#xfce-on-demand). The return to Whale was verified in VNC `:2`. Validation on the physical TV is pending.
+[Version 0.0.10](CHANGELOG.md#v0010) adds the [Whale supervisor](docs/SUPERVISOR.md), on-demand XFCE and manual X11 fallback. The previous main branch is available as `legacy`.
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
@@ -36,6 +36,8 @@ Debian with an X11/XFCE session is the supported environment. The main dependenc
 For a manual installation, follow [dependencies.md](dependencies.md).
 
 ## Run
+
+The regular launcher opens Whale in the active graphical session. For supervised startup, manual X11 fallback or on-demand XFCE, see [Whale supervisor](docs/SUPERVISOR.md).
 
 ```bash
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml

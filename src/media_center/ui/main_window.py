@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     QAbstractAnimation, QEasingCurve, QEvent, QProcess, QPoint, QRectF, QPropertyAnimation, QSettings, Qt,
     QTimer, QVariantAnimation, Signal, QRect, QSize,
 )
-from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QRadialGradient, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QPixmap
 from PySide6.QtGui import QIntValidator, QCursor
 from PySide6.QtWidgets import (
     QStyle, QStyleOptionToolButton, QStylePainter,
@@ -29,10 +29,12 @@ from PySide6.QtWidgets import (
 
 from ..input.controller import Controller
 from ..handoff import (
-    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
-    X11_RECOVERY_ENV,
+    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RETURN_ERROR_ENV,
+    RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
+    X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
 from ..i18n import EN
+from ..volume_launch import VOLUME_ARGS, VOLUME_OPTION_ID
 from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
 from ..input.desktop_hotkey import DesktopHotkey
@@ -52,6 +54,7 @@ from .controller_symbols import controller_chord
 from .bluetooth_dialog import BluetoothDialog
 from .text_keyboard import KeyboardOverlay
 from .shortcut_menu import ShortcutMenu, ExternalTextSender
+from .return_hint import ReturnHint
 from .transitions import fade_in_widget, enable_page_fades
 
 
@@ -158,7 +161,9 @@ def header_container(layout: QHBoxLayout, height: int) -> QWidget:
 def home_breadcrumb(text: str) -> QWidget:
     breadcrumb = QLabel(text)
     breadcrumb.setObjectName("eyebrow")
-    if QApplication.platformName() != "xcb" or os.environ.get(X11_RECOVERY_ENV) != "1":
+    if QApplication.platformName() != "xcb" or not any(
+        os.environ.get(name) == "1" for name in (X11_RECOVERY_ENV, X11_FAILSAFE_ENV)
+    ):
         return breadcrumb
 
     section = QWidget()
@@ -1104,7 +1109,13 @@ class ThemeOptionsDialog(QDialog):
         self.language_option.clicked.connect(lambda: self.activate_option(5))
         self.about_option = MediaCard("?", "Acerca de", "Información de Whale Media GUI")
         self.about_option.clicked.connect(lambda: self.activate_option(6))
-        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option, self.volume_option, self.language_option, self.about_option]
+        if os.environ.get(X11_FAILSAFE_ENV) == "1":
+            self.failsafe_option = MediaCard("↻", "Volver a Whale", "Volver al modo original")
+        else:
+            self.failsafe_option = MediaCard("↻", "Modo seguro X11", "Forzar el modo X11-Fallback")
+        self.failsafe_option.clicked.connect(lambda: self.activate_option(7))
+        self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option,
+                             self.volume_option, self.language_option, self.about_option, self.failsafe_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -1702,6 +1713,8 @@ class ThemeOptionsDialog(QDialog):
         elif index == 6:
             self.pages.setCurrentWidget(self.about_page)
             self.about_close.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif index == 7:
+            self.parent().open_x11_failsafe()
 
     def _focus_option(self) -> None:
         for index, tile in enumerate(self.option_tiles):
@@ -2203,36 +2216,6 @@ class PowerConfirmationDialog(QDialog):
             super().keyPressEvent(event)
 
 
-class ReturnHint(QLabel):
-    base_style = "background: transparent; color: #e4eaff; border: 0px; padding: 10px 16px; font-size: 15px;"
-
-    def set_display_scale(self, scale: float) -> None:
-        hint_scale = scale * (1 + 0.2 * max(0, scale - 1))
-        self.icon_size = round(18 * hint_scale)
-        self.setStyleSheet(scale_stylesheet(self.base_style, hint_scale))
-
-    def controller_chord(self) -> str:
-        return controller_chord(self.icon_size)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 12, 12)
-        gradient = QRadialGradient(rect.left() + rect.width() * .15,
-                                   rect.top(), max(rect.width(), rect.height()) * 1.2)
-        gradient.setColorAt(0, accent_tint("#354662"))
-        gradient.setColorAt(.45, accent_tint("#202b3d"))
-        gradient.setColorAt(1, QColor("#111722"))
-        painter.fillPath(shape, gradient)
-        painter.setPen(QPen(accent_tint("#536585"), 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(shape)
-        painter.end()
-        super().paintEvent(event)
-
-
 class MainWindow(QMainWindow):
     def __init__(self, config: dict):
         super().__init__()
@@ -2253,12 +2236,6 @@ class MainWindow(QMainWindow):
         self.desktop_hotkey.keyboard_mouse.connect(lambda: self.set_input_mode("keyboard"))
         self.cursor_visibility.set_hidden(True)
         self.desktop_hint = ReturnHint(controller_chord() + "   ·   Volver al Media Center")
-        self.desktop_hint.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus |
-                                         Qt.WindowType.WindowTransparentForInput | Qt.WindowType.X11BypassWindowManagerHint)
-        self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.desktop_hint.set_display_scale(1)
         self.hint_timer = QTimer(self)
         self.hint_timer.setSingleShot(True)
@@ -2928,9 +2905,6 @@ class MainWindow(QMainWindow):
             self.launch_configured_tile([value], item.get("background", False))
 
     def _request_session_handoff(self, item: dict) -> bool:
-        destination = os.environ.get(REQUEST_PATH_ENV)
-        if not destination:
-            return False
         actions = os.environ.get(ACTIONS_ENV, "").split(",")
         if "xfce" in actions and item["type"] == "builtin" and item["value"] == "desktop":
             action = "xfce"
@@ -2943,23 +2917,34 @@ class MainWindow(QMainWindow):
             action = "moonlight"
         else:
             return False
+        return self._queue_session_handoff(action, item["id"])
+
+    def _queue_session_handoff(self, action: str, tile_id: str) -> bool:
+        destination = os.environ.get(REQUEST_PATH_ENV)
+        if not destination:
+            return False
         target = Path(destination)
         try:
             temp = target.with_suffix(".tmp")
-            temp.write_text(json.dumps({"action": action, "tile_id": item["id"]}), encoding="utf-8")
+            temp.write_text(json.dumps({"action": action, "tile_id": tile_id}), encoding="utf-8")
             temp.replace(target)
         except OSError as error:
             print(f"No se pudo solicitar {action}: {error}", file=sys.stderr, flush=True)
-            self.show_runtime_notice("No se pudo abrir el escritorio XFCE." if action == "xfce"
-                                     else "No se pudo solicitar la apertura de Moonlight.")
+            notices = {
+                "volumes": "No se pudo abrir Volumen de automontaje.",
+                "xfce": "No se pudo abrir el escritorio XFCE.",
+                "moonlight": "No se pudo solicitar la apertura de Moonlight.",
+                "failsafe": "No se pudo iniciar el modo X11-Fallback.",
+            }
+            self.show_runtime_notice(notices[action])
             return True
         QTimer.singleShot(0, self._finish_session_handoff)
         return True
 
-    def _finish_session_handoff(self) -> None:
+    def _finish_session_handoff(self, status: int = HANDOFF_EXIT_STATUS) -> None:
         self._close_confirmed = True
         if self.close():
-            QApplication.instance().exit(HANDOFF_EXIT_STATUS)
+            QApplication.instance().exit(status)
 
     def restore_supervised_tile(self) -> None:
         tile_id = os.environ.get(RETURN_TILE_ENV)
@@ -2971,7 +2956,18 @@ class MainWindow(QMainWindow):
             self.show_runtime_notice("Moonlight se cerró por un error. Puedes volver a abrirlo.", 8000)
         elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "xfce":
             self.show_runtime_notice("XFCE se cerró por un error. Puedes volver a abrirlo.", 8000)
+        elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "volumes":
+            self.show_runtime_notice("No se pudo abrir Volumen de automontaje.", 8000)
+        elif failed_action == "failsafe":
+            self.show_runtime_notice("No se pudo iniciar el modo X11-Fallback.", 8000)
+            self.open_options()
+            options = self.options_dialog
+            options.options_index = options.option_tiles.index(options.failsafe_option)
+            options._focus_option()
         if not tile_id or not (os.environ.get(REQUEST_PATH_ENV) or recovering_x11):
+            return
+        if tile_id == VOLUME_OPTION_ID:
+            self.focus_volume_option()
             return
         for index, item in enumerate(self.tile_catalog):
             if item["id"] == tile_id:
@@ -3044,6 +3040,7 @@ class MainWindow(QMainWindow):
             self.shortcut_menu.return_requested.connect(self.shortcut_return)
             self.shortcut_menu.closed.connect(self.shortcut_closed)
             self.shortcut_menu.typed.connect(self.external_text.send)
+            self.external_text.keyboard_panel = self.shortcut_menu
             self.shortcut_menu.keyboard_opened.connect(lambda: setattr(self.controller, 'keyboard_active', True))
             self.shortcut_menu.keyboard_opened.connect(lambda: self.desktop_hotkey.set_escape_active(True))
             self.shortcut_menu.keyboard_closed.connect(lambda: self.desktop_hotkey.set_escape_active(False))
@@ -3676,10 +3673,12 @@ class MainWindow(QMainWindow):
             self._quick_menu_button = None
 
     def open_volume_configurator(self) -> None:
+        if "volumes" in os.environ.get(ACTIONS_ENV, "").split(","):
+            if self._queue_session_handoff("volumes", VOLUME_OPTION_ID):
+                return
         if self.native_display:
             self.show_runtime_notice("La configuración de volúmenes requiere X11.")
             return
-        import sys
         if getattr(self, "volume_process", None) is not None:
             return
         self.volume_backdrop = QWidget()
@@ -3691,7 +3690,25 @@ class MainWindow(QMainWindow):
         self.volume_process = QProcess(self)
         self.volume_process.finished.connect(self._volume_configurator_finished)
         self.volume_process.errorOccurred.connect(self._volume_configurator_error)
-        self.volume_process.start(sys.executable, ["-m", "media_center.tools.volume_configurator"])
+        self.volume_process.start(sys.executable, list(VOLUME_ARGS))
+
+    def open_x11_failsafe(self) -> None:
+        if os.environ.get(X11_FAILSAFE_ENV) == "1":
+            QTimer.singleShot(0, lambda: self._finish_session_handoff(RETURN_FROM_FAILSAFE_STATUS))
+            return
+        if "failsafe" in os.environ.get(ACTIONS_ENV, "").split(","):
+            if self._queue_session_handoff("failsafe", "options:x11-failsafe"):
+                return
+        if self.native_display:
+            self.show_runtime_notice("El modo X11-Fallback requiere iniciar Whale con el supervisor.")
+        else:
+            self.show_runtime_notice("Whale ya está en modo X11.")
+
+    def focus_volume_option(self) -> None:
+        self.open_options()
+        options = self.options_dialog
+        options.options_index = options.option_tiles.index(options.volume_option)
+        options._focus_option()
 
     def _volume_configurator_error(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
@@ -3707,7 +3724,7 @@ class MainWindow(QMainWindow):
         self.volume_backdrop.close()
         self.volume_backdrop.deleteLater()
         self.volume_backdrop = None
-        self.open_options()
+        self.focus_volume_option()
         self.raise_()
         self.activateWindow()
         self.controller.acquire()

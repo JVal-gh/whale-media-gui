@@ -1,5 +1,23 @@
 # Changelog / Historial
 
+## v0.0.10
+
+### English
+
+- Add a supervisor for X11 and EGLFS, the optional Moonlight handoff through Cage, and EGLFS startup recovery to X11 or LightDM.
+- Add on-demand XFCE with 2× UI scaling on the native X11 session. Show Whale’s return hint and floating menu with Xbox and keyboard navigation. The on-screen keyboard stays open while users select another application field.
+- Add **Automatic Mount Volume** shortcuts to XFCE and the installer. In supervised mode the Whale tile opens the configurator in its own full-screen X11 session and restores the Options selection at exit.
+- Add manual **X11-Fallback** and **Return to Whale**. If the original graphical mode fails to show a window after the return, reopen X11-Fallback.
+- Preserve the previous main branch as `legacy`. The usual X11 launcher remains available. Native supervisor modes are opt-in. The TV regression check for reopening X11-Fallback after a failed return to EGLFS, and a real LightDM recovery check, are pending.
+
+### Español
+
+- Añade un supervisor para X11 y EGLFS, la apertura opcional de Moonlight mediante Cage y la recuperación del arranque EGLFS hacia X11 o LightDM.
+- Añade XFCE bajo demanda con escala ×2 en la sesión X11 nativa. Muestra el aviso y el menú flotante de Whale con navegación por mando Xbox y teclado. El teclado en pantalla sigue abierto mientras se cambia de campo en una aplicación.
+- Añade accesos a **Volumen de automontaje** en XFCE y en el instalador. En modo supervisado, el tile abre el configurador a pantalla completa en una sesión X11 propia y recupera la selección de Opciones al cerrarlo.
+- Añade **X11-Fallback** manual y **Volver a Whale**. Si el modo gráfico original falla al volver, el supervisor abre de nuevo X11-Fallback.
+- Conserva la antigua rama principal como `legacy`. El lanzador X11 habitual sigue disponible y los modos nativos del supervisor son opcionales. Queda por probar en TV la reapertura de X11-Fallback tras un retorno fallido a EGLFS y la recuperación real de LightDM.
+
 ## v0.0.10-experimental
 
 ### English
