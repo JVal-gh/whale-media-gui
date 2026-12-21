@@ -9,6 +9,7 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtCore import QTimer
 
 from .config import load_config
+from .handoff import READY_FD_ENV
 from .ui.main_window import MainWindow
 from .ui.rounded_controls import RoundedControls
 from .ui.graphics import graphics_startup
@@ -45,7 +46,39 @@ def create_window(config, renderer):
     else:
         window.show()
     QTimer.singleShot(0, window.restore_supervised_tile)
+    report_visible_window(window)
     return app, window
+
+
+def report_visible_window(window):
+    value = os.environ.pop(READY_FD_ENV, None)
+    if value is None:
+        return
+    try:
+        fd = int(value)
+        if fd < 3:
+            return
+        os.set_inheritable(fd, False)
+    except (ValueError, OSError):
+        return
+
+    timer = QTimer(window)
+    timer.setInterval(50)
+
+    def report_if_exposed():
+        handle = window.windowHandle()
+        if handle is None or not handle.isExposed():
+            return
+        timer.stop()
+        try:
+            os.write(fd, b"1")
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+    timer.timeout.connect(report_if_exposed)
+    timer.start()
 
 
 if __name__ == "__main__":

@@ -28,7 +28,10 @@ from PySide6.QtWidgets import (
 )
 
 from ..input.controller import Controller
-from ..handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV
+from ..handoff import (
+    MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
+    X11_RECOVERY_ENV,
+)
 from ..i18n import EN
 from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
@@ -150,6 +153,25 @@ def header_container(layout: QHBoxLayout, height: int) -> QWidget:
     widget.setLayout(layout)
     widget.setFixedHeight(height)
     return widget
+
+
+def home_breadcrumb(text: str) -> QWidget:
+    breadcrumb = QLabel(text)
+    breadcrumb.setObjectName("eyebrow")
+    if QApplication.platformName() != "xcb" or os.environ.get(X11_RECOVERY_ENV) != "1":
+        return breadcrumb
+
+    section = QWidget()
+    layout = QGridLayout(section)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    status = QLabel("X11-Fallback")
+    status.setObjectName("x11Fallback")
+    layout.addWidget(status, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+    layout.addWidget(breadcrumb, 1, 0)
+    layout.setRowStretch(0, 1)
+    layout.setRowStretch(2, 1)
+    return section
 
 
 class MarqueeLabel(QLabel):
@@ -479,8 +501,7 @@ class CarouselHomePage(QWidget):
         layout.setContentsMargins(64, 44, 64, 34)
         layout.setSpacing(22)
         header = QHBoxLayout()
-        brand = QLabel("MEDIA  /  CARRUSEL")
-        brand.setObjectName("eyebrow")
+        brand = home_breadcrumb("MEDIA  /  CARRUSEL")
         self.clock = QLabel()
         self.clock.setObjectName("clock")
         self.settings = HeaderToolButton()
@@ -2356,8 +2377,7 @@ class MainWindow(QMainWindow):
         outer.setSpacing(26)
         top = QHBoxLayout()
         self.top_layout = top
-        brand = QLabel("MEDIA  /  HOME")
-        brand.setObjectName("eyebrow")
+        brand = home_breadcrumb("MEDIA  /  HOME")
         self.clock = QLabel()
         self.clock.setObjectName("clock")
         top.addWidget(brand)
@@ -2936,10 +2956,13 @@ class MainWindow(QMainWindow):
 
     def restore_supervised_tile(self) -> None:
         tile_id = os.environ.get(RETURN_TILE_ENV)
-        if not self.native_display or not tile_id:
-            return
-        if os.environ.get(RETURN_ERROR_ENV) == "1":
+        recovering_x11 = os.environ.get(X11_RECOVERY_ENV) == "1"
+        if recovering_x11:
+            self.show_runtime_notice("EGLFS no pudo iniciar. Whale está en modo X11.", 8000)
+        elif self.native_display and tile_id and os.environ.get(RETURN_ERROR_ENV) == "1":
             self.show_runtime_notice("Moonlight se cerró por un error. Puedes volver a abrirlo.", 8000)
+        if not tile_id or not (self.native_display or recovering_x11):
+            return
         for index, item in enumerate(self.tile_catalog):
             if item["id"] == tile_id:
                 self.focus_index = index

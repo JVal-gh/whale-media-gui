@@ -146,6 +146,7 @@ Selecciona una acción|Choose an action
 Esta opción requiere iniciar Whale en X11.|This option requires running Whale on X11.
 No se pudo solicitar la apertura de Moonlight.|Could not request Moonlight to open.
 Moonlight se cerró por un error. Puedes volver a abrirlo.|Moonlight stopped unexpectedly. You can try opening it again.
+EGLFS no pudo iniciar. Whale está en modo X11.|EGLFS failed to start. Whale is running in X11 mode.
 Usa Cerrar para salir de Whale en EGLFS.|Use Close to exit Whale on EGLFS.
 La configuración de volúmenes requiere X11.|Volume configuration requires X11.
 MEDIA  /  OPCIONES|MEDIA  /  OPTIONS

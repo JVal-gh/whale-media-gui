@@ -1,21 +1,29 @@
 """Run one Whale instance in the current graphical session."""
 
 import argparse
+from dataclasses import dataclass
 import json
 import logging
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 
-from .handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV
+from .handoff import (
+    MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, READY_FD_ENV, REQUEST_PATH_ENV,
+    RETURN_ERROR_ENV, RETURN_TILE_ENV, X11_RECOVERY_ENV,
+)
 
 
 LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
+LIGHTDM_START_TIMEOUT = 20
+LIGHTDM_STATUS = ("/usr/bin/systemctl", "is-active", "--quiet", "lightdm.service")
+LIGHTDM_START = ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "start", "lightdm.service")
 
 
 class ShutdownRequested(Exception):
@@ -23,11 +31,53 @@ class ShutdownRequested(Exception):
         self.signum = signum
 
 
-def supervise(command: list[str], label: str, *, env=None, handoff_status=None) -> int:
+class StartupFailed(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class X11Recovery:
+    command: list[str]
+    retries: int
+    timeout: int
+    recover_lightdm: bool = False
+
+
+def spawn_child(command, env, watch_startup):
+    if not watch_startup:
+        return subprocess.Popen(command, env=env), None
+    read_fd, write_fd = os.pipe()
+    try:
+        child_env = dict(os.environ if env is None else env)
+        child_env[READY_FD_ENV] = str(write_fd)
+        child = subprocess.Popen(command, env=child_env, pass_fds=(write_fd,))
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        os.close(write_fd)
+    return child, read_fd
+
+
+def stop_child(child, label):
+    if child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout=STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        LOG.warning("%s did not stop in %s seconds; killing PID %s", label, STOP_TIMEOUT, child.pid)
+        child.kill()
+        child.wait()
+
+
+def supervise(command: list[str], label: str, *, env=None, handoff_status=None, startup_timeout=None) -> int:
     LOG.info("Starting %s", label)
     try:
-        child = subprocess.Popen(command, env=env)
+        child, ready_fd = spawn_child(command, env, startup_timeout is not None)
     except OSError as error:
+        if startup_timeout is not None:
+            raise StartupFailed(f"Could not launch process: {error}") from error
         LOG.error("Unable to start %s: %s", label, error)
         return 1
 
@@ -37,20 +87,25 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None) 
     watched = (signal.SIGINT, signal.SIGTERM)
     previous = {signum: signal.signal(signum, request_shutdown) for signum in watched}
     try:
+        if ready_fd is not None:
+            readable, _, _ = select.select([ready_fd], [], [], startup_timeout)
+            if not readable:
+                stop_child(child, label)
+                raise StartupFailed(f"No visible window within {startup_timeout} seconds")
+            if os.read(ready_fd, 1) != b"1":
+                stop_child(child, label)
+                raise StartupFailed(f"Process exited before showing a window (status {child.returncode})")
+            LOG.info("%s displayed its window", label)
         result = child.wait()
     except ShutdownRequested as shutdown:
         for signum in watched:
             signal.signal(signum, signal.SIG_IGN)
         LOG.info("Stopping %s after %s", label, signal.Signals(shutdown.signum).name)
-        child.terminate()
-        try:
-            child.wait(timeout=STOP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            LOG.warning("%s did not stop in %s seconds; killing PID %s", label, STOP_TIMEOUT, child.pid)
-            child.kill()
-            child.wait()
+        stop_child(child, label)
         raise
     finally:
+        if ready_fd is not None:
+            os.close(ready_fd)
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 
@@ -67,6 +122,50 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None) 
     return result
 
 
+def restore_lightdm() -> int:
+    """Request the normal login service once, with existing administrator delegation."""
+    try:
+        if subprocess.run(LIGHTDM_STATUS, timeout=5).returncode == 0:
+            LOG.warning("LightDM is already active. Use its local login screen; no service restart was requested")
+            return 0
+        LOG.warning("No usable X11 session. Requesting the LightDM login screen")
+        subprocess.run(LIGHTDM_START, check=True, timeout=LIGHTDM_START_TIMEOUT)
+        if subprocess.run(LIGHTDM_STATUS, timeout=5).returncode == 0:
+            LOG.info("LightDM is active. The supervisor is handing control to the login service")
+            return 0
+        LOG.error("LightDM did not report an active state after the start request")
+    except subprocess.CalledProcessError:
+        LOG.error("LightDM start failed. Check service logs and the narrow sudo permission for the recovery command")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        LOG.error("Could not confirm LightDM recovery: %s", error)
+    return 1
+
+
+def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery: X11Recovery | None = None) -> int:
+    if recovery is None:
+        return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
+    for attempt in range(recovery.retries + 1):
+        try:
+            return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
+                             startup_timeout=recovery.timeout)
+        except StartupFailed as error:
+            LOG.warning("EGLFS startup attempt %s/%s failed: %s", attempt + 1, recovery.retries + 1, error)
+
+    fallback_env = dict(os.environ if env is None else env)
+    if not fallback_env.get("DISPLAY"):
+        LOG.warning("X11 recovery needs DISPLAY from an available session")
+    else:
+        fallback_env.pop(REQUEST_PATH_ENV, None)
+        fallback_env.pop("QT_QPA_EGLFS_INTEGRATION", None)
+        fallback_env[X11_RECOVERY_ENV] = "1"
+        LOG.warning("Recovering Whale on X11 display %s", fallback_env["DISPLAY"])
+        try:
+            return supervise(recovery.command, "Whale on xcb", env=fallback_env, startup_timeout=recovery.timeout)
+        except StartupFailed as error:
+            LOG.error("X11 recovery failed: %s", error)
+    return restore_lightdm() if recovery.recover_lightdm else 1
+
+
 def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
     cage_command = [
         "cage", "--", "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
@@ -81,7 +180,7 @@ def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
     return cage_command, cage_env
 
 
-def run_moonlight_session(whale_command: list[str]) -> int:
+def run_moonlight_session(whale_command: list[str], recovery: X11Recovery | None = None) -> int:
     cage_command, cage_env = moonlight_cage_launch()
     with tempfile.TemporaryDirectory(prefix="whale-handoff-") as directory:
         request = Path(directory) / "moonlight.json"
@@ -89,8 +188,8 @@ def run_moonlight_session(whale_command: list[str]) -> int:
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
         while True:
-            result = supervise(whale_command, "Whale on eglfs", env=whale_env,
-                               handoff_status=MOONLIGHT_EXIT_STATUS)
+            result = launch_eglfs(whale_command, env=whale_env, handoff_status=MOONLIGHT_EXIT_STATUS,
+                                  recovery=recovery)
             if result != MOONLIGHT_EXIT_STATUS:
                 return result
             try:
@@ -115,15 +214,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", choices=("xcb", "eglfs"), default="xcb")
     parser.add_argument("--config", help="Path to Whale's TOML configuration")
     parser.add_argument("--moonlight-cage", action="store_true", help="Enable the experimental Moonlight handoff from EGLFS")
+    parser.add_argument("--fallback-x11", action="store_true", help="Recover from EGLFS startup failure using the inherited X11 display")
+    parser.add_argument("--recover-lightdm", action="store_true", help="Start LightDM if X11 recovery is unavailable, using existing sudo permission")
+    parser.add_argument("--eglfs-retries", type=int, default=1, help="EGLFS retries before X11 recovery (0–3)")
+    parser.add_argument("--startup-timeout", type=int, default=15, help="Seconds to wait for each window during recovery (1–120)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
     if args.platform == "xcb" and not os.environ.get("DISPLAY"):
         LOG.error("X11 requires DISPLAY from an active graphical session")
         return 2
-    command = [sys.executable, "-m", "media_center", "--platform", args.platform]
+    if args.fallback_x11 and args.platform != "eglfs":
+        parser.error("--fallback-x11 requires --platform eglfs")
+    if args.recover_lightdm and not args.fallback_x11:
+        parser.error("--recover-lightdm requires --fallback-x11")
+    if not 0 <= args.eglfs_retries <= 3 or not 1 <= args.startup_timeout <= 120:
+        parser.error("Use 0–3 EGLFS retries and a startup timeout of 1–120 seconds")
+    base_command = [sys.executable, "-m", "media_center"]
     if args.config is not None:
-        command.extend(["--config", args.config])
+        base_command.extend(["--config", args.config])
+    command = [*base_command, "--platform", args.platform]
+    recovery = None
+    if args.fallback_x11:
+        recovery = X11Recovery([*base_command, "--platform", "xcb"], args.eglfs_retries,
+                               args.startup_timeout, recover_lightdm=args.recover_lightdm)
     try:
         if args.moonlight_cage:
             if args.platform != "eglfs":
@@ -131,7 +245,9 @@ def main(argv: list[str] | None = None) -> int:
             for executable in ("cage", "flatpak"):
                 if shutil.which(executable) is None:
                     parser.error(f"--moonlight-cage requires {executable} in PATH")
-            return run_moonlight_session(command)
+            return run_moonlight_session(command, recovery)
+        if args.platform == "eglfs":
+            return launch_eglfs(command, recovery=recovery)
         return supervise(command, f"Whale on {args.platform}")
     except ShutdownRequested as shutdown:
         return 128 + shutdown.signum
