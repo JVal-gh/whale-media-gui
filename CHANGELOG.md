@@ -1,5 +1,19 @@
 # Changelog / Historial
 
+## v0.0.10-experimental
+
+### English
+
+- Open a temporary XFCE session from **View desktop** and return to the same Whale tile when the session closes.
+- Return to Whale with an error notice if the X server or XFCE session fails.
+- Verified the normal return and both failure cases in VNC `:2` with Xephyr. The physical EGLFS-to-Xorg transition and Xbox controller validation are pending.
+
+### Español
+
+- Abre una sesión temporal de XFCE desde **Ver escritorio** y vuelve al mismo tile de Whale al cerrar la sesión.
+- Vuelve a Whale con un aviso si falla el servidor X o la sesión XFCE.
+- Verificado el cierre normal y ambos fallos en VNC `:2` con Xephyr. Queda pendiente probar la transición física de EGLFS a Xorg y el mando Xbox.
+
 ## v0.0.5.2
 
 ### English

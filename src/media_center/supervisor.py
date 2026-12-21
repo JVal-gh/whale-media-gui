@@ -14,9 +14,10 @@ import sys
 import tempfile
 
 from .handoff import (
-    MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, READY_FD_ENV, REQUEST_PATH_ENV,
+    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
     RETURN_ERROR_ENV, RETURN_TILE_ENV, X11_RECOVERY_ENV,
 )
+from .xfce_session import XfceSession
 
 
 LOG = logging.getLogger("whale-supervisor")
@@ -113,7 +114,7 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
         LOG.info("%s exited normally", label)
         return 0
     if result == handoff_status:
-        LOG.info("%s requested a Moonlight handoff", label)
+        LOG.info("%s requested a session handoff", label)
         return result
     if result < 0:
         LOG.error("%s was terminated by signal %s", label, -result)
@@ -156,6 +157,7 @@ def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery:
         LOG.warning("X11 recovery needs DISPLAY from an available session")
     else:
         fallback_env.pop(REQUEST_PATH_ENV, None)
+        fallback_env.pop(ACTIONS_ENV, None)
         fallback_env.pop("QT_QPA_EGLFS_INTEGRATION", None)
         fallback_env[X11_RECOVERY_ENV] = "1"
         LOG.warning("Recovering Whale on X11 display %s", fallback_env["DISPLAY"])
@@ -174,36 +176,53 @@ def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
     ]
     cage_env = os.environ.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "QT_QPA_PLATFORM",
-                "QT_QPA_EGLFS_INTEGRATION", REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
+                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
         cage_env.pop(key, None)
     cage_env.setdefault("LIBSEAT_BACKEND", "logind")
     return cage_command, cage_env
 
 
-def run_moonlight_session(whale_command: list[str], recovery: X11Recovery | None = None) -> int:
-    cage_command, cage_env = moonlight_cage_launch()
+def run_moonlight() -> int:
+    command, env = moonlight_cage_launch()
+    return supervise(command, "Moonlight on Cage", env=env)
+
+
+def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None) -> int:
     with tempfile.TemporaryDirectory(prefix="whale-handoff-") as directory:
-        request = Path(directory) / "moonlight.json"
-        whale_env = os.environ | {REQUEST_PATH_ENV: str(request)}
+        request = Path(directory) / "session.json"
+        whale_env = os.environ | {REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)}
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
         while True:
-            result = launch_eglfs(whale_command, env=whale_env, handoff_status=MOONLIGHT_EXIT_STATUS,
-                                  recovery=recovery)
-            if result != MOONLIGHT_EXIT_STATUS:
+            if platform == "eglfs":
+                result = launch_eglfs(whale_command, env=whale_env, handoff_status=HANDOFF_EXIT_STATUS,
+                                      recovery=recovery)
+            else:
+                result = supervise(whale_command, "Whale on xcb", env=whale_env,
+                                   handoff_status=HANDOFF_EXIT_STATUS)
+            if result != HANDOFF_EXIT_STATUS:
                 return result
             try:
-                tile_id = json.loads(request.read_text(encoding="utf-8"))
+                payload = json.loads(request.read_text(encoding="utf-8"))
+                request.unlink()
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid request")
+                action, tile_id = payload.get("action"), payload.get("tile_id")
+                if not isinstance(action, str) or action not in actions:
+                    raise ValueError("Unavailable action")
                 if not isinstance(tile_id, str) or not tile_id:
                     raise ValueError("Missing tile ID")
-                request.unlink()
             except (OSError, ValueError) as error:
-                LOG.error("Invalid Moonlight handoff: %s", error)
+                LOG.error("Invalid session handoff: %s", error)
                 return 1
-            result = supervise(cage_command, "Moonlight on Cage", env=cage_env)
+            try:
+                result = actions[action]()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                LOG.error("Unable to start %s: %s", action, error)
+                result = 1
             if result:
-                LOG.warning("Returning to Whale after Moonlight exit status %s", result)
-                whale_env[RETURN_ERROR_ENV] = "1"
+                LOG.warning("Returning to Whale after %s exit status %s", action, result)
+                whale_env[RETURN_ERROR_ENV] = action
             else:
                 whale_env.pop(RETURN_ERROR_ENV, None)
             whale_env[RETURN_TILE_ENV] = tile_id
@@ -214,6 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", choices=("xcb", "eglfs"), default="xcb")
     parser.add_argument("--config", help="Path to Whale's TOML configuration")
     parser.add_argument("--moonlight-cage", action="store_true", help="Enable the experimental Moonlight handoff from EGLFS")
+    xfce_options = parser.add_mutually_exclusive_group()
+    xfce_options.add_argument("--xfce-on-demand", action="store_true", help="Enable the XFCE desktop from a local EGLFS session")
+    xfce_options.add_argument("--xfce-nested", action="store_true", help="Test the XFCE handoff in Xephyr inside an existing X11 session")
     parser.add_argument("--fallback-x11", action="store_true", help="Recover from EGLFS startup failure using the inherited X11 display")
     parser.add_argument("--recover-lightdm", action="store_true", help="Start LightDM if X11 recovery is unavailable, using existing sudo permission")
     parser.add_argument("--eglfs-retries", type=int, default=1, help="EGLFS retries before X11 recovery (0–3)")
@@ -238,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.fallback_x11:
         recovery = X11Recovery([*base_command, "--platform", "xcb"], args.eglfs_retries,
                                args.startup_timeout, recover_lightdm=args.recover_lightdm)
+    actions = {}
     try:
         if args.moonlight_cage:
             if args.platform != "eglfs":
@@ -245,7 +268,18 @@ def main(argv: list[str] | None = None) -> int:
             for executable in ("cage", "flatpak"):
                 if shutil.which(executable) is None:
                     parser.error(f"--moonlight-cage requires {executable} in PATH")
-            return run_moonlight_session(command, recovery)
+            actions["moonlight"] = run_moonlight
+        if args.xfce_on_demand or args.xfce_nested:
+            expected_platform = "xcb" if args.xfce_nested else "eglfs"
+            if args.platform != expected_platform:
+                parser.error(f"This XFCE mode requires --platform {expected_platform}")
+            try:
+                xfce = XfceSession(nested=args.xfce_nested)
+            except ValueError as error:
+                parser.error(str(error))
+            actions["xfce"] = lambda: xfce.run(supervise)
+        if actions:
+            return run_session_handoffs(command, args.platform, actions, recovery)
         if args.platform == "eglfs":
             return launch_eglfs(command, recovery=recovery)
         return supervise(command, f"Whale on {args.platform}")

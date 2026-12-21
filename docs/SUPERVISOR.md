@@ -12,6 +12,23 @@ For EGLFS, select `--platform eglfs` and use the local seat and display preparat
 
 On SIGINT or SIGTERM, the supervisor asks the running child to terminate. It waits up to five seconds before force-stopping that child. A signal produces exit status `128 + signal`. The default launch runs once. The opt-in [Moonlight handoff](MOONLIGHT_CAGE.md) manages the return to Whale after Cage exits.
 
+## XFCE on demand
+
+The experimental `--xfce-on-demand` option lets **View desktop** open an XFCE session from Whale on EGLFS. The supervisor closes Whale, runs XFCE on a dedicated Xorg server and restarts Whale at the same carousel tile when the user logs out of XFCE. If Xorg cannot start, Whale returns with an in-app error. The feature requires `xinit`, `xauth`, `dbus-run-session`, `xfce4-session` and `Xorg`.
+
+Use the local VT preparation from [EGLFS_POC.md](EGLFS_POC.md), then add `--xfce-on-demand` to the EGLFS supervisor command. This requires an authenticated local VT with `XDG_VTNR` and access to run Xorg. The physical EGLFS-to-Xorg transition still needs verification on the TV.
+
+To exercise the same handoff from an existing X11 test session, use Xephyr:
+
+~~~bash
+PYTHONPATH=src python3 -m media_center.supervisor --platform xcb \
+  --xfce-nested --config config/defaults.toml
+~~~
+
+Open **View desktop** and choose **Log Out** in the nested XFCE session to return. Xephyr uses a separate X display, and the nested XFCE configuration and cache are temporary. To roll back, relaunch the supervisor without the XFCE option. A regular X11 launch continues to use the existing desktop integration.
+
+The NUC test in VNC `:2` opened a real nested XFCE desktop, logged out, and verified that Whale returned with **View desktop** selected. Simulated failures of the X server and the XFCE session both returned to the same tile with an error. The test also checked that the nested X server and its display socket were gone after closing.
+
 ## EGLFS startup recovery
 
 When an X11 session is available for recovery, launch the supervisor with the display and authentication environment for that session:

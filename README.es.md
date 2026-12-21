@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión 0.0.5.2](CHANGELOG.md#v0052) corrige la superposición del carrusel en Ajustes del sistema y mejora la navegación y la legibilidad en 4K del menú flotante del escritorio.
+La [versión experimental 0.0.10](CHANGELOG.md#v0010-experimental) añade [XFCE bajo demanda](docs/SUPERVISOR.md#xfce-on-demand). El retorno a Whale se verificó en VNC `:2`. Queda pendiente la prueba en la TV.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 

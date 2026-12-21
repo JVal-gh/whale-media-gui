@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-[Version 0.0.5.2](CHANGELOG.md#v0052) fixes carousel overlap in System Settings and improves the desktop shortcut panel's navigation and readability in 4K.
+[Experimental version 0.0.10](CHANGELOG.md#v0010-experimental) adds [on-demand XFCE](docs/SUPERVISOR.md#xfce-on-demand). The return to Whale was verified in VNC `:2`. Validation on the physical TV is pending.
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 

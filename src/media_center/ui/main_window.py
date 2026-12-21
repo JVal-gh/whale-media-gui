@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ..input.controller import Controller
 from ..handoff import (
-    MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
+    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
     X11_RECOVERY_ENV,
 )
 from ..i18n import EN
@@ -1365,7 +1365,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.5.2", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.10", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -2905,7 +2905,7 @@ class MainWindow(QMainWindow):
     def _activate_app(self, index: int) -> None:
         item = self.tile_catalog[index]
         kind, value = item["type"], item["value"]
-        if self.native_display and self._request_moonlight_handoff(item):
+        if self._request_session_handoff(item):
             return
         if self.native_display and (kind != "builtin" or value == "desktop"):
             self.show_runtime_notice("Esta opción requiere iniciar Whale en X11.")
@@ -2927,41 +2927,51 @@ class MainWindow(QMainWindow):
         elif kind == "executable":
             self.launch_configured_tile([value], item.get("background", False))
 
-    def _request_moonlight_handoff(self, item: dict) -> bool:
+    def _request_session_handoff(self, item: dict) -> bool:
         destination = os.environ.get(REQUEST_PATH_ENV)
-        if not destination or item["type"] != "command" or item.get("kiosk"):
+        if not destination:
             return False
-        try:
-            argv = tuple(shlex.split(item["value"]))
-        except ValueError:
-            return False
-        if argv != MOONLIGHT_COMMAND:
+        actions = os.environ.get(ACTIONS_ENV, "").split(",")
+        if "xfce" in actions and item["type"] == "builtin" and item["value"] == "desktop":
+            action = "xfce"
+        elif self.native_display and "moonlight" in actions and item["type"] == "command" and not item.get("kiosk"):
+            try:
+                if tuple(shlex.split(item["value"])) != MOONLIGHT_COMMAND:
+                    return False
+            except ValueError:
+                return False
+            action = "moonlight"
+        else:
             return False
         target = Path(destination)
         try:
             temp = target.with_suffix(".tmp")
-            temp.write_text(json.dumps(item["id"]), encoding="utf-8")
+            temp.write_text(json.dumps({"action": action, "tile_id": item["id"]}), encoding="utf-8")
             temp.replace(target)
         except OSError as error:
-            print(f"No se pudo solicitar Moonlight: {error}", file=sys.stderr, flush=True)
-            self.show_runtime_notice("No se pudo solicitar la apertura de Moonlight.")
+            print(f"No se pudo solicitar {action}: {error}", file=sys.stderr, flush=True)
+            self.show_runtime_notice("No se pudo abrir el escritorio XFCE." if action == "xfce"
+                                     else "No se pudo solicitar la apertura de Moonlight.")
             return True
-        QTimer.singleShot(0, self._finish_moonlight_handoff)
+        QTimer.singleShot(0, self._finish_session_handoff)
         return True
 
-    def _finish_moonlight_handoff(self) -> None:
+    def _finish_session_handoff(self) -> None:
         self._close_confirmed = True
         if self.close():
-            QApplication.instance().exit(MOONLIGHT_EXIT_STATUS)
+            QApplication.instance().exit(HANDOFF_EXIT_STATUS)
 
     def restore_supervised_tile(self) -> None:
         tile_id = os.environ.get(RETURN_TILE_ENV)
         recovering_x11 = os.environ.get(X11_RECOVERY_ENV) == "1"
+        failed_action = os.environ.get(RETURN_ERROR_ENV)
         if recovering_x11:
             self.show_runtime_notice("EGLFS no pudo iniciar. Whale está en modo X11.", 8000)
-        elif self.native_display and tile_id and os.environ.get(RETURN_ERROR_ENV) == "1":
+        elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "moonlight":
             self.show_runtime_notice("Moonlight se cerró por un error. Puedes volver a abrirlo.", 8000)
-        if not tile_id or not (self.native_display or recovering_x11):
+        elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "xfce":
+            self.show_runtime_notice("XFCE se cerró por un error. Puedes volver a abrirlo.", 8000)
+        if not tile_id or not (os.environ.get(REQUEST_PATH_ENV) or recovering_x11):
             return
         for index, item in enumerate(self.tile_catalog):
             if item["id"] == tile_id:
