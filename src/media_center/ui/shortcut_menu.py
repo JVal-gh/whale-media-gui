@@ -5,6 +5,7 @@ from PySide6.QtCore import QRectF
 from .battery_indicator import BatteryIndicator
 from .text_keyboard import TextKeyboard
 from .accent import accent_tint, themed_stylesheet
+from .responsive import scale_stylesheet
 
 
 class ExternalKeyboard(TextKeyboard):
@@ -40,13 +41,14 @@ class ShortcutMenu(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("shortcutMenu")
-        self.setStyleSheet(themed_stylesheet("""
+        self.scale = scale
+        self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
 
             QPushButton#shortcutChoice { background: rgba(57,68,84,163); color: #eef1f7;
                 border: 2px solid #39465b; border-radius: 10px; padding: 10px 14px; font-size: 16px; }
             QPushButton#shortcutChoice[selected="true"] { background: #344968; border-color: #91adff; }
             QLabel#shortcutTitle { color: #eef1f7; font-size: 17px; font-weight: 600; }
-        """))
+        """), scale, menu_text=True))
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(16, 16, 16, 16)
         self.title = QLabel("Media Center")
@@ -107,6 +109,27 @@ class ShortcutMenu(QWidget):
         self.position()
         self.show()
         self.raise_()
+        self.grabKeyboard()
+
+    def hideEvent(self, event):
+        if QWidget.keyboardGrabber() is self:
+            self.releaseKeyboard()
+        super().hideEvent(event)
+
+    def keyPressEvent(self, event):
+        directions = {
+            Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+            Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1),
+        }
+        key = event.key()
+        if key in directions:
+            self.move_focus(*directions[key])
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.activate_focused()
+        elif key == Qt.Key.Key_Escape:
+            self.close_panel()
+        else:
+            super().keyPressEvent(event)
 
     def position(self):
         area = self.screen_area
@@ -116,10 +139,12 @@ class ShortcutMenu(QWidget):
             self.move(area.center().x() - self.width()//2, area.bottom() - self.height() - 24)
         else:
             self.adjustSize()
-            self.resize(max(320, self.width()), self.height())
+            self.resize(max(round(320 * self.scale), self.width()), self.height())
             self.move(area.right() - self.width() - 20, area.bottom() - self.height() - 20)
 
     def open_keyboard(self):
+        if QWidget.keyboardGrabber() is self:
+            self.releaseKeyboard()
         self.layout.setContentsMargins(16, 8, 16, 16)
         self.in_keyboard = True
         self.keyboard_opened.emit()

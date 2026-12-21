@@ -1,5 +1,19 @@
 # Changelog / Historial
 
+## v0.0.5.1
+
+### English
+
+- Restore keyboard focus to the carousel when moving left from the gear button or closing Options, including with the Qt Quick carousel.
+- Scale typography in the gear menu, Options and auxiliary panels to match the main interface on 4K displays.
+- Start Options and the floating shortcut menu on their first action and support arrow-key navigation.
+
+### Español
+
+- Devuelve el foco del teclado al carrusel al pulsar izquierda desde el engranaje o al cerrar Opciones, también con el carrusel Qt Quick.
+- Escala la tipografía del desplegable del engranaje, Opciones y los paneles auxiliares para que coincida con la interfaz principal en pantallas 4K.
+- Selecciona la primera acción al abrir Opciones o el menú flotante del atajo y permite recorrerlos con las flechas.
+
 ## v0.0.5
 
 ### English

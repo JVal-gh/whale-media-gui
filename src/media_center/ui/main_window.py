@@ -30,6 +30,7 @@ from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
 from ..input.desktop_hotkey import DesktopHotkey
 from .accent import COLORS, accent_color, accent_tint, themed_stylesheet
+from .responsive import scale_stylesheet
 from ..input.mapping import load_mapping
 from ..services.applications import ApplicationService
 from ..services.window_watch import WindowWatch
@@ -463,6 +464,7 @@ class CarouselHomePage(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("root")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.scale = 1.0
         self.selected = 0
         self.logout_focused = False
@@ -1024,6 +1026,7 @@ class ThemeOptionsDialog(QDialog):
             QToolButton#backButton, QToolButton#settingsButton { color: #eef1f7; background: rgba(57,68,84,163); border: 2px solid #30394a; border-radius: 14px; padding: 8px 14px; font-size: 20px; }
             QToolButton#backButton:focus, QToolButton#settingsButton[focused="true"] { border: 3px solid #91adff; background: #252f43; }
             QLabel#themeStatus { color: #aab5c7; font-size: 16px; }
+            QLabel#accentChannel { color: #eef2fa; background: transparent; font-size: 18px; }
         """)
         self.setStyleSheet(self.base_stylesheet)
         self.scale = parent._scale or 1.0
@@ -1240,7 +1243,7 @@ class ThemeOptionsDialog(QDialog):
         rgb_column.setSpacing(4)
         def field_label(text):
             label = QLabel(text)
-            label.setStyleSheet(f"color: #eef2fa; background: transparent; font-size: {round(18 * self.scale)}px;")
+            label.setObjectName("accentChannel")
             return label
         self.hex_color = QLineEdit()
         self.hex_color.setPlaceholderText("#RRGGBB")
@@ -1336,7 +1339,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.5", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.5.1", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -1480,12 +1483,8 @@ class ThemeOptionsDialog(QDialog):
         self.scale = scale
         self._applied_scale = scale
         px = lambda value: max(1, round(value * self.scale))
-        self.setStyleSheet(re.sub(
-            r"(-?\d+(?:\.\d+)?)px",
-            lambda match: f"{px(float(match.group(1)))}px",
-            self.base_stylesheet,
-        ))
-        px = lambda value: max(1, round(value * self.scale))
+        self.setStyleSheet(scale_stylesheet(self.base_stylesheet, scale, menu_text=True))
+        self.about_close.setFixedSize(px(48), px(48))
         margins = self.layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
@@ -1978,18 +1977,19 @@ class ResyncPanel(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAutoFillBackground(True)
-        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
+        self.base_stylesheet = themed_stylesheet("""
             QLabel#resyncTitle { color: #f7f8fc; font-size: 44px; font-weight: 700; }
             QLabel#resyncDetail { color: #b7c1d0; font-size: 22px; }
+            QLabel#resyncCheck { color: #49d783; font-size: 64px; font-weight: 700; }
             QPushButton#resyncChoice { color: white; background: #394454; border: 2px solid #536176; border-radius: 14px; padding: 16px 30px; font-size: 22px; }
             QPushButton#resyncChoice[selected="true"] { border: 3px solid #91adff; background: #303e54; }
-        """))
+        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(80, 60, 80, 60)
         layout.addStretch(1)
         self.check = QLabel()
         self.check.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.check.setStyleSheet("color: #49d783; font-size: 64px; font-weight: 700;")
+        self.check.setObjectName("resyncCheck")
         layout.addWidget(self.check)
         self.check_animation = QPropertyAnimation(self.check, b"maximumHeight", self)
         self.check_animation.setDuration(450)
@@ -2050,7 +2050,7 @@ class ResyncPanel(QWidget):
         if success:
             self.check_animation.stop()
             self.check_animation.setStartValue(0)
-            self.check_animation.setEndValue(90)
+            self.check_animation.setEndValue(round(90 * (self.host._scale or 1)))
             self.check_animation.start()
         self.buttons[0].setText("Finalizado" if success else "Volver")
         self.buttons[0].show()
@@ -2095,12 +2095,12 @@ class PowerConfirmationDialog(QDialog):
         self.action = action
         self.setObjectName("root")
         self.setWindowFlags(Qt.WindowType.Widget)
-        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
+        self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
             QPushButton#powerChoice { color: #e8ecf5; background: rgba(57,68,84,163); border: 3px solid #3a4353; border-radius: 16px; padding: 18px 34px; font-size: 22px; font-weight: 650; min-width: 220px; }
             QPushButton#powerChoice[selected="true"] { color: #ffffff; background: #252f43; border: 4px solid #91adff; }
             QLabel#powerQuestion { font-size: 48px; font-weight: 700; color: #f7f8fc; }
             QLabel#powerDetail { font-size: 22px; color: #a3adbd; }
-        """))
+        """), parent._scale or 1))
         self.choices: list[QPushButton] = []
         self.selected = 0
         outer = QVBoxLayout(self)
@@ -2477,11 +2477,8 @@ class MainWindow(QMainWindow):
         def px(value: float) -> int:
             return max(1, round(value * scale))
 
-        self.setStyleSheet(re.sub(
-            r"(-?\d+(?:\.\d+)?)px",
-            lambda match: f"{px(float(match.group(1)))}px",
-            self._base_stylesheet,
-        ))
+        self.setStyleSheet(scale_stylesheet(self._base_stylesheet, scale))
+        self.resync_panel.setStyleSheet(scale_stylesheet(self.resync_panel.base_stylesheet, scale))
         margins = self.layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
@@ -2701,7 +2698,10 @@ class MainWindow(QMainWindow):
             elif self.carousel_options_focused:
                 self.carousel_page.settings.setFocus(Qt.FocusReason.OtherFocusReason)
             else:
-                self.carousel_page.scroll.setFocus(Qt.FocusReason.OtherFocusReason)
+                target = self.carousel_page
+                if self.carousel_page.scroll.isVisible():
+                    target = self.carousel_page.scroll
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
             return
         for i, card in enumerate(self.cards):
             card.set_focused(i == self.focus_index)
@@ -3474,12 +3474,22 @@ class MainWindow(QMainWindow):
     def open_options(self) -> None:
         if self.options_dialog is None:
             self.options_dialog = ThemeOptionsDialog(self)
+            self.options_dialog.finished.connect(self._restore_carousel_focus)
         self.options_dialog.pages.setCurrentWidget(self.options_dialog.options_page)
+        self.options_dialog.options_index = 0
+        self.options_dialog._focus_option()
         self.options_dialog.setGeometry(self.centralWidget().geometry())
         self.options_dialog.show()
         self.options_dialog.raise_()
         fade_in_widget(self.options_dialog)
         self.options_dialog.setFocus()
+
+    def _restore_carousel_focus(self, _result: int) -> None:
+        if self.active_theme == "carousel":
+            self.carousel_options_focused = False
+            self.carousel_close_focused = False
+            self.carousel_logout_focused = False
+            self._focus_card()
 
     def logout_to_lightdm(self) -> None:
         self.request_power_action("logout")
@@ -3508,7 +3518,7 @@ class MainWindow(QMainWindow):
             self.quick_menu.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
             self.quick_menu.setObjectName("quickMenu")
             self.quick_menu_base_style = themed_stylesheet("""
-                QMenu#quickMenu { background: #394454; color: #eef1f7; border: 2px solid #3a4353; border-radius: 14px; padding: 8px; }
+                QMenu#quickMenu { background: #394454; color: #eef1f7; border: 2px solid #3a4353; border-radius: 14px; padding: 8px; font-size: 20px; }
                 QMenu#quickMenu::item { color: #dce2ed; background: transparent; padding: 16px 36px 16px 18px; margin: 3px; min-width: 280px; border: 2px solid transparent; border-radius: 9px; }
                 QMenu#quickMenu::item:selected { color: #ffffff; background: #252f43; border: 2px solid #91adff; }
             """)
@@ -3531,11 +3541,7 @@ class MainWindow(QMainWindow):
         if actions:
             self.quick_menu.setActiveAction(actions[0])
         scale = self._scale or 1.0
-        self.quick_menu.setStyleSheet(re.sub(
-            r"(-?\d+(?:\.\d+)?)px",
-            lambda match: f"{max(1, round(float(match.group(1)) * scale))}px",
-            self.quick_menu_base_style,
-        ))
+        self.quick_menu.setStyleSheet(scale_stylesheet(self.quick_menu_base_style, scale, menu_text=True))
         button = self.carousel_page.settings if self.active_theme == "carousel" else self.settings_button
         self._quick_menu_button = button
         button.setStyleSheet("QToolButton#settingsButton { color: #ffffff; background: #55401b; "

@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión 0.0.5](CHANGELOG.md#v005) abre el teclado en pantalla automáticamente en aplicaciones de escritorio compatibles y permite navegar con el mando por el configurador de automontaje.
+La [versión 0.0.5.1](CHANGELOG.md#v0051) devuelve el foco del teclado al carrusel y mejora la legibilidad de los menús en pantallas 4K.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
