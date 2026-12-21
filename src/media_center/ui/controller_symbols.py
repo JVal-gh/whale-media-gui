@@ -9,8 +9,8 @@ def button_icon(name, size=18):
     return f'<img src="{escape(uri, quote=True)}" width="{size}" height="{size}" />'
 
 
-def controller_chord():
-    return button_icon("view") + " + " + button_icon("menu")
+def controller_chord(size=18):
+    return button_icon("view", size) + " + " + button_icon("menu", size)
 
 
 def keyboard_shortcuts():

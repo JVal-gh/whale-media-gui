@@ -1,5 +1,33 @@
 # Changelog / Historial
 
+## v0.0.5.2
+
+### English
+
+- Keep the Qt Quick carousel behind System Settings and restore it when the panel closes.
+- Keep keyboard input in the View + Menu panel until it closes or opens the on-screen keyboard. Support both Xbox D-pad event formats.
+- Enlarge the desktop shortcut panel, return hint and Xbox icons on 4K displays.
+
+### Español
+
+- Oculta el carrusel Qt Quick al abrir Ajustes del sistema y lo restaura al cerrar ese panel.
+- Mantén el control del teclado en el menú View + Menu hasta cerrarlo o abrir el teclado en pantalla. Admite ambos formatos de eventos de la cruceta Xbox.
+- Amplía el menú flotante del escritorio, el aviso de retorno y los iconos Xbox en 4K.
+
+## v0.0.5.1
+
+### English
+
+- Restore keyboard focus to the carousel when moving left from the gear button or closing Options, including with the Qt Quick carousel.
+- Scale typography in the gear menu, Options and auxiliary panels to match the main interface on 4K displays.
+- Start Options and the floating shortcut menu on their first action and support arrow-key navigation.
+
+### Español
+
+- Devuelve el foco del teclado al carrusel al pulsar izquierda desde el engranaje o al cerrar Opciones, también con el carrusel Qt Quick.
+- Escala la tipografía del desplegable del engranaje, Opciones y los paneles auxiliares para que coincida con la interfaz principal en pantallas 4K.
+- Selecciona la primera acción al abrir Opciones o el menú flotante del atajo y permite recorrerlos con las flechas.
+
 ## v0.0.5
 
 ### English

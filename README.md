@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-[Version 0.0.5](CHANGELOG.md#v005) opens the on-screen keyboard automatically in supported desktop apps and adds controller navigation to the automount configurator.
+[Version 0.0.5.2](CHANGELOG.md#v0052) fixes carousel overlap in System Settings and improves the desktop shortcut panel's navigation and readability in 4K.
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 

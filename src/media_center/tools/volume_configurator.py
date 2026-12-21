@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 from media_center.input.controller import Controller
 from media_center.ui.text_keyboard import TextKeyboard
+from media_center.ui.responsive import scale_stylesheet
 
 STYLE = Path(__file__).resolve().parents[1] / "ui/theme/style.qss"
 
@@ -31,11 +32,12 @@ def devices():
 
 
 class Configurator(QWidget):
-    def __init__(self):
+    def __init__(self, scale=1.0):
         super().__init__()
         self.setObjectName("root")
         self.setWindowTitle("Media Center · SSD")
-        self.resize(620, 340)
+        self.scale = scale
+        self.resize(round(620 * scale), round(340 * scale))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(16)
@@ -144,7 +146,7 @@ class Configurator(QWidget):
         dialog.setWindowTitle(field.placeholderText() or "Editar texto")
         dialog.setObjectName("root")
         dialog.setModal(False)
-        keyboard = TextKeyboard(scale=1)
+        keyboard = TextKeyboard(scale=self.scale)
         body = QVBoxLayout(dialog)
         body.setContentsMargins(20, 16, 20, 16)
         body.addWidget(keyboard)
@@ -153,7 +155,8 @@ class Configurator(QWidget):
         self.keyboard_dialog, self.keyboard = dialog, keyboard
         self.edit_field = field
         self.controller.keyboard_active = True
-        dialog.resize(min(1200, self.screen().availableGeometry().width() - 60), dialog.sizeHint().height())
+        dialog.resize(min(round(1200 * self.scale), self.screen().availableGeometry().width() - 60),
+                      dialog.sizeHint().height())
         keyboard.begin(field.text(), field.accessibleName() or "Editar texto")
         dialog.show()
         dialog.raise_()
@@ -250,12 +253,12 @@ class Configurator(QWidget):
             QMessageBox.warning(self, "SSD", str(exc))
 
 
-def setup_style(app):
+def setup_style(app, scale=1.0):
     from media_center.i18n import InterfaceLanguage
     from media_center.ui.accent import themed_stylesheet
     app.interface_language = InterfaceLanguage(app)
     if STYLE.exists():
-        app.setStyleSheet(themed_stylesheet(STYLE.read_text() + """
+        app.setStyleSheet(scale_stylesheet(themed_stylesheet(STYLE.read_text(encoding="utf-8") + """
             QLabel { color: #dce2ed; }
             QComboBox { color: #eef1f7; background: #252f43;
                 border: 2px solid #3a4353; border-radius: 12px; padding: 10px; }
@@ -269,7 +272,7 @@ def setup_style(app):
             QMessageBox QLabel { background: transparent; color: #eef1f7; }
             QMessageBox QPushButton { background: #252f43; color: #ffffff;
                 border: 2px solid #91adff; border-radius: 10px; padding: 8px 18px; }
-        """))
+        """), scale))
 
 
 if __name__ == "__main__":
@@ -277,7 +280,9 @@ if __name__ == "__main__":
     with graphics_startup() as renderer:
         app = QApplication(sys.argv)
         app.setProperty("renderer", renderer)
-        setup_style(app)
-        window = Configurator()
+        geometry = app.primaryScreen().geometry()
+        scale = max(0.75, min(2.0, geometry.width() / 1920, geometry.height() / 1080))
+        setup_style(app, scale)
+        window = Configurator(scale)
         window.show()
     sys.exit(app.exec())

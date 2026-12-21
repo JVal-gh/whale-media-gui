@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QGridLayout, QVBoxLayout, 
 from .card_icon import card_icon
 from .brand_icons import BRANDS, brand_icon
 from .accent import accent_tint, themed_stylesheet
+from .responsive import scale_stylesheet
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 GROUPS = {
@@ -216,7 +217,7 @@ class IconCanvas(QWidget):
 class IconPicker(QWidget):
     selected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, scale=1.0):
         super().__init__(parent)
         self.emoji_font = load_emoji_font()
         self.catalog = displayable_catalog(self.emoji_font)
@@ -231,21 +232,22 @@ class IconPicker(QWidget):
         self.icon_font.setPixelSize(31)
         self.icon_font.setWeight(QFont.Weight.Bold)
         self.setObjectName("iconPicker")
-        self.setStyleSheet(themed_stylesheet("""
+        self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
             QWidget#iconPicker, QScrollArea#iconScroll, QListWidget#iconCategories {
                 background: transparent; border: 1px solid #39465b; border-radius: 8px; }
             QListWidget#iconCategories[chosen="true"], QScrollArea#iconScroll[chosen="true"] {
                 border: 2px solid #91adff; }
             QListWidget#iconCategories::item { padding: 10px; color: #cdd7e8; }
             QListWidget#iconCategories::item:selected { background: #344968; color: white; }
-        """))
+        """), scale))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit()
         self.search.setObjectName("iconSearch")
         self.search.setPlaceholderText("Buscar símbolos o emojis…")
-        self.search.setStyleSheet("QLineEdit#iconSearch { background: transparent; color: #eef1f7;"
-                                  " border: 1px solid #536585; border-radius: 8px; padding: 10px; font-size: 19px; }")
+        self.search.setStyleSheet(scale_stylesheet(
+            "QLineEdit#iconSearch { background: transparent; color: #eef1f7;"
+            " border: 1px solid #536585; border-radius: 8px; padding: 10px; font-size: 19px; }", scale))
         self.keyboard_action = QAction(keyboard_icon(), "Abrir teclado en pantalla", self.search)
         self.search.addAction(self.keyboard_action, QLineEdit.ActionPosition.TrailingPosition)
         self.keyboard_action.triggered.connect(self.open_search_keyboard)

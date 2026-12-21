@@ -1,5 +1,6 @@
 
 QMainWindow, QWidget#root { background: #0b0e14; color: #f4f6fb; }
+QLabel, QComboBox, QComboBox QAbstractItemView { font-size: 16px; }
 QLabel#eyebrow { color: #9aa5b7; font-size: 15px; font-weight: 700; letter-spacing: 3px; }
 QLabel#title { font-size: 42px; font-weight: 700; color: #f7f8fc; }
 QLabel#subtitle { font-size: 18px; color: #a3adbd; }

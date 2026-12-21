@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QListWidget, QPushButton, QHBoxLa
 import dbus
 from ..services.bluetooth import BluetoothService, Rejected
 from .accent import themed_stylesheet
+from .responsive import scale_stylesheet
 from .transitions import enable_page_fades
 
 
@@ -14,11 +15,11 @@ class BluetoothDialog(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setStyleSheet(parent._base_stylesheet + themed_stylesheet("""
+        self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
             QListWidget, QPushButton { background: rgba(57,68,84,163); color: #eef1f7;
                 border: 2px solid #536585; border-radius: 10px; padding: 10px; font-size: 19px; }
             QPushButton[focused="true"], QListWidget::item:selected { background: #252f43; border: 2px solid #91adff; }
-        """))
+        """), parent._scale or 1))
         self.service = BluetoothService(self)
         self.service.changed.connect(self.refresh)
         self.service.error.connect(self.status_error)

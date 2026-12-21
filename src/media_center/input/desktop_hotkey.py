@@ -2,6 +2,23 @@ import ctypes
 from PySide6.QtCore import QObject, QTimer, Signal
 
 
+class XKeyEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+        ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong),
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+        ("state", ctypes.c_uint), ("keycode", ctypes.c_uint),
+        ("same_screen", ctypes.c_int),
+    ]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [("key", XKeyEvent), ("padding", ctypes.c_long * 24)]
+
+
 class DesktopHotkey(QObject):
     activated = Signal()
     keyboard_mouse = Signal()
@@ -16,6 +33,7 @@ class DesktopHotkey(QObject):
         self.previous_keys = bytes(32)
         self.previous_buttons = 0
         self.escape_grabbed = False
+        self.pending_activation = False
 
     def start(self):
         if self.display:
@@ -101,19 +119,24 @@ class DesktopHotkey(QObject):
         if any(a & ~b for a, b in zip(keys, self.previous_keys)) or buttons & ~self.previous_buttons:
             self.keyboard_mouse.emit()
         self.previous_keys, self.previous_buttons = keys, buttons
-        event = (ctypes.c_long * 24)()
+        event = XEvent()
         while self.x.XPending(self.display):
             self.x.XNextEvent(self.display, ctypes.byref(event))
-            if event[0] == 2:
-                keycode = (event[10] >> 32) & 0xff
+            if event.key.type == 2:
+                keycode = event.key.keycode
                 if self.escape_grabbed and keycode == self.escape_code:
                     self.escape_requested.emit()
+                    return
                 elif keycode == self.code:
-                    self.activated.emit()
-                return
+                    self.pending_activation = True
+        # X11 keeps the passive grab active until its triggering key is released.
+        if self.pending_activation and not keys[self.code // 8] & (1 << (self.code % 8)):
+            self.pending_activation = False
+            self.activated.emit()
 
     def stop(self):
         self.timer.stop()
+        self.pending_activation = False
         if self.display:
             self.set_escape_active(False)
             self.x.XCloseDisplay(self.display)

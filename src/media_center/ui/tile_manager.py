@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, Qt
@@ -12,6 +11,7 @@ from .icon_picker import IconPicker
 from .brand_icons import BRANDS, brand_icon
 from .section_header import SectionHeader
 from .accent import tile_icon
+from .responsive import scale_stylesheet
 from .transitions import enable_page_fades
 
 
@@ -25,11 +25,7 @@ class TileManager(QDialog):
         self.items = [dict(item) for item in items]
         self.scale = parent._scale or 1
         self.layout_config = parent.layout_config
-        self.setStyleSheet(re.sub(
-            r"(\d+(?:\.\d+)?)px",
-            lambda m: f"{max(1, round(float(m.group(1))*self.scale))}px",
-            parent._base_stylesheet,
-        ))
+        self.setStyleSheet(scale_stylesheet(parent._base_stylesheet, self.scale))
         outer = QVBoxLayout(self)
         margins = self.layout_config.get("margins", {})
         outer.setContentsMargins(*(round(margins.get(k, v)*self.scale) for k,v in
@@ -306,7 +302,7 @@ class TileManager(QDialog):
 
     def make_icon_picker(self):
         self.icon_page, layout = self.page("Seleccionar icono", "Elige un símbolo o emoji")
-        self.icon_picker = IconPicker()
+        self.icon_picker = IconPicker(scale=self.scale)
         self.icon_picker.selected.connect(self.select_icon)
         layout.addWidget(self.icon_picker, 1)
 
