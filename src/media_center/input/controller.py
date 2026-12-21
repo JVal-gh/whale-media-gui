@@ -41,6 +41,8 @@ class Controller(QObject):
         self.keyboard_active = False
         self.right_y = 0.0
         self.pressed = set()
+        self.dpad_buttons = {}
+        self.dpad_pressed = set()
         self.scan_frames = 0
         self.repeat_frames = 0
         self.fast_repeat = lambda: False
@@ -52,6 +54,10 @@ class Controller(QObject):
             import evdev
             from evdev import ecodes
             self.evdev, self.ecodes = evdev, ecodes
+            self.dpad_buttons = {
+                ecodes.BTN_DPAD_LEFT: (-1, 0), ecodes.BTN_DPAD_RIGHT: (1, 0),
+                ecodes.BTN_DPAD_UP: (0, -1), ecodes.BTN_DPAD_DOWN: (0, 1),
+            }
         except ImportError:
             self.missing_module = True
             self.unavailable.emit("Falta python3-evdev; no se puede capturar el mando en exclusiva.")
@@ -157,6 +163,7 @@ class Controller(QObject):
             pass
         self.waiting_for_neutral = False
         self.blocked_keys = set(self.device.active_keys())
+        self.dpad_pressed.clear()
         self.blocked_axes = set()
         axes = self.device.capabilities(absinfo=False).get(self.ecodes.EV_ABS, [])
         for code in (self.ecodes.ABS_X, self.ecodes.ABS_Y, self.ecodes.ABS_HAT0X, self.ecodes.ABS_HAT0Y):
@@ -173,6 +180,7 @@ class Controller(QObject):
 
     def release(self) -> None:
         self.capture_enabled = False
+        self.dpad_pressed.clear()
         if self.device is not None and self.grabbed:
             try:
                 self.device.ungrab()
@@ -272,6 +280,12 @@ class Controller(QObject):
                     if neutral:
                         self.blocked_axes.discard(event.code)
                     continue
+                if event.type == self.ecodes.EV_KEY and event.code in self.dpad_buttons:
+                    if event.value == 1:
+                        self.dpad_pressed.add(event.code)
+                    elif event.value == 0:
+                        self.dpad_pressed.discard(event.code)
+                    continue
                 if (self.keyboard_active and event.type == self.ecodes.EV_KEY
                         and event.code in (self.ecodes.BTN_SELECT, self.ecodes.BTN_START)):
                     if event.value == 1:
@@ -346,6 +360,8 @@ class Controller(QObject):
             hx = 0
         if self.ecodes.ABS_HAT0Y in self.blocked_axes:
             hy = 0
+        hx = hx or sum(self.dpad_buttons[code][0] for code in self.dpad_pressed)
+        hy = hy or sum(self.dpad_buttons[code][1] for code in self.dpad_pressed)
         if self.desktop is not None and not self.shortcut_open:
             self.desktop.tick(x, y, hx, hy, self.right_y)
             return

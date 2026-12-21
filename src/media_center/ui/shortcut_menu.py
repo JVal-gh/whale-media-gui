@@ -41,14 +41,14 @@ class ShortcutMenu(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("shortcutMenu")
-        self.scale = scale
+        self.menu_scale = scale * (1 + 0.25 * max(0, scale - 1))
         self.setStyleSheet(scale_stylesheet(themed_stylesheet("""
 
             QPushButton#shortcutChoice { background: rgba(57,68,84,163); color: #eef1f7;
                 border: 2px solid #39465b; border-radius: 10px; padding: 10px 14px; font-size: 16px; }
             QPushButton#shortcutChoice[selected="true"] { background: #344968; border-color: #91adff; }
             QLabel#shortcutTitle { color: #eef1f7; font-size: 17px; font-weight: 600; }
-        """), scale, menu_text=True))
+        """), self.menu_scale, menu_text=True))
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(16, 16, 16, 16)
         self.title = QLabel("Media Center")
@@ -97,7 +97,8 @@ class ShortcutMenu(QWidget):
         painter.end()
 
     def show_menu(self, screen):
-        self.layout.setContentsMargins(16, 16, 16, 16)
+        margin = round(16 * self.menu_scale)
+        self.layout.setContentsMargins(margin, margin, margin, margin)
         self.screen_area = screen.availableGeometry()
         self.in_keyboard = False
         self.index = 0
@@ -139,7 +140,7 @@ class ShortcutMenu(QWidget):
             self.move(area.center().x() - self.width()//2, area.bottom() - self.height() - 24)
         else:
             self.adjustSize()
-            self.resize(max(round(320 * self.scale), self.width()), self.height())
+            self.resize(max(round(320 * self.menu_scale), self.width()), self.height())
             self.move(area.right() - self.width() - 20, area.bottom() - self.height() - 20)
 
     def open_keyboard(self):

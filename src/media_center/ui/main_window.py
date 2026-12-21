@@ -2178,6 +2178,16 @@ class PowerConfirmationDialog(QDialog):
 
 
 class ReturnHint(QLabel):
+    base_style = "background: transparent; color: #e4eaff; border: 0px; padding: 10px 16px; font-size: 15px;"
+
+    def set_display_scale(self, scale: float) -> None:
+        hint_scale = scale * (1 + 0.2 * max(0, scale - 1))
+        self.icon_size = round(18 * hint_scale)
+        self.setStyleSheet(scale_stylesheet(self.base_style, hint_scale))
+
+    def controller_chord(self) -> str:
+        return controller_chord(self.icon_size)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -2222,7 +2232,7 @@ class MainWindow(QMainWindow):
         self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.desktop_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.desktop_hint.setStyleSheet("background: transparent; color: #e4eaff; border: 0px; padding: 10px 16px; font-size: 15px;")
+        self.desktop_hint.set_display_scale(1)
         self.hint_timer = QTimer(self)
         self.hint_timer.setSingleShot(True)
         self.hint_timer.timeout.connect(self.collapse_desktop_hint)
@@ -2473,6 +2483,7 @@ class MainWindow(QMainWindow):
         if self._scale == scale:
             return
         self._scale = scale
+        self.desktop_hint.set_display_scale(scale)
 
         def px(value: float) -> int:
             return max(1, round(value * scale))
@@ -3101,7 +3112,7 @@ class MainWindow(QMainWindow):
         self.hint_animation.stop()
         self.hint_fade.stop()
         self.desktop_hint.setWindowOpacity(0.5)
-        self.desktop_hint.setText(controller_chord() + "  /  Ctrl + Alt + M   ·   Volver al Media Center")
+        self.desktop_hint.setText(self.desktop_hint.controller_chord() + "  /  Ctrl + Alt + M   ·   Volver al Media Center")
         screen = self.screen()
         if screen is None:
             return
@@ -3123,8 +3134,8 @@ class MainWindow(QMainWindow):
         if screen is None or not self.desktop_hint.isVisible():
             return
         area = screen.availableGeometry()
-        text = controller_chord() if self.last_input == "controller" else "Ctrl + Alt + M"
-        end = self.hint_text_width(text)
+        text = self.desktop_hint.controller_chord() if self.last_input == "controller" else "Ctrl + Alt + M"
+        end = self.size_for_return_hint(text).width()
         rect = self.desktop_hint.geometry()
         target = rect.__class__(area.right() - end - 16, area.bottom() - rect.height() - 16,
                                 end, rect.height())
@@ -3151,22 +3162,22 @@ class MainWindow(QMainWindow):
                 self.update_collapsed_hint()
 
     def update_collapsed_hint(self):
-        text = controller_chord() if self.last_input == "controller" else "Ctrl + Alt + M"
+        text = self.desktop_hint.controller_chord() if self.last_input == "controller" else "Ctrl + Alt + M"
         self.desktop_hint.setText(text)
         screen = self.screen()
         if screen is not None:
             area = screen.availableGeometry()
-            self.desktop_hint.resize(self.hint_text_width(text), self.desktop_hint.height())
+            self.desktop_hint.resize(self.size_for_return_hint(text))
             self.desktop_hint.move(area.right() - self.desktop_hint.width() - 16,
                                    area.bottom() - self.desktop_hint.height() - 16)
 
-    def hint_text_width(self, text):
+    def size_for_return_hint(self, text):
         previous = self.desktop_hint.text()
         self.desktop_hint.setText(text)
         self.desktop_hint.ensurePolished()
-        width = self.desktop_hint.sizeHint().width()
+        size = self.desktop_hint.sizeHint()
         self.desktop_hint.setText(previous)
-        return width
+        return size
 
     def eventFilter(self, watched, event):
         if (isinstance(watched, QDialog) and self.isAncestorOf(watched)
@@ -3785,6 +3796,8 @@ class MainWindow(QMainWindow):
         own_window = active is self or (active is not None and self.isAncestorOf(active))
         own_popup = popup is not None and self.isAncestorOf(popup)
         if self.controller.desktop is not None:
+            if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+                return
             if not (own_window or own_popup) or not self.isVisible():
                 self.desktop_seen_external = True
                 return
