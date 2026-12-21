@@ -1339,7 +1339,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.5.1", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.5.2", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -3180,7 +3180,7 @@ class MainWindow(QMainWindow):
         return size
 
     def eventFilter(self, watched, event):
-        if (isinstance(watched, QDialog) and self.isAncestorOf(watched)
+        if (isinstance(watched, (QDialog, SystemSettings)) and self.isAncestorOf(watched)
                 and event.type() in (QEvent.Type.Show, QEvent.Type.Hide)):
             QTimer.singleShot(0, self._update_quick_ribbon_visibility)
         if hasattr(self, "settings_button") and hasattr(self, "carousel_page"):
@@ -3217,7 +3217,9 @@ class MainWindow(QMainWindow):
         ribbon = self.carousel_page.quick_ribbon
         if ribbon is None:
             return
-        ribbon.setVisible(not any(dialog.isVisible() for dialog in self.findChildren(QDialog)))
+        settings_visible = self.system_settings is not None and self.system_settings.isVisible()
+        dialog_visible = any(dialog.isVisible() for dialog in self.findChildren(QDialog))
+        ribbon.setVisible(not (settings_visible or dialog_visible))
 
     def _header_contains_cursor(self, buttons):
         pos = QCursor.pos()

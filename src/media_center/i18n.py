@@ -22,7 +22,7 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.5.1|Version: 0.0.5.1
+Versión: 0.0.5.2|Version: 0.0.5.2
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
 Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd|Dependencies: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd
