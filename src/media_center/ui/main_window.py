@@ -11,6 +11,7 @@ import re
 import socket
 import subprocess
 import shutil
+import sys
 import time
 
 from PySide6.QtCore import (
@@ -27,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..input.controller import Controller
-from ..handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_TILE_ENV
+from ..handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV
+from ..i18n import EN
 from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
 from ..input.desktop_hotkey import DesktopHotkey
@@ -2501,6 +2503,7 @@ class MainWindow(QMainWindow):
         self.logout_button.setFixedSize(px(60), px(54))
         self.close_button.setFixedSize(px(60), px(54))
         self.carousel_page.set_scale(scale, self.layout_config)
+        self._position_runtime_notice()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -2511,6 +2514,7 @@ class MainWindow(QMainWindow):
             self.fade_surface.setGeometry(self.centralWidget().geometry())
         if hasattr(self, "_scale_timer"):
             self._scale_timer.start()
+        self._position_runtime_notice()
 
     def update_clock(self) -> None:
         now = datetime.now()
@@ -2873,7 +2877,7 @@ class MainWindow(QMainWindow):
         if self.native_display and self._request_moonlight_handoff(item):
             return
         if self.native_display and (kind != "builtin" or value == "desktop"):
-            self.statusBar().showMessage("Esta opción requiere iniciar Whale en X11.", 5000)
+            self.show_runtime_notice("Esta opción requiere iniciar Whale en X11.")
             return
         if kind == "builtin" and value == "bluetooth":
             self.open_bluetooth()
@@ -2908,7 +2912,8 @@ class MainWindow(QMainWindow):
             temp.write_text(json.dumps(item["id"]), encoding="utf-8")
             temp.replace(target)
         except OSError as error:
-            self.statusBar().showMessage(f"No se pudo solicitar Moonlight: {error}", 5000)
+            print(f"No se pudo solicitar Moonlight: {error}", file=sys.stderr, flush=True)
+            self.show_runtime_notice("No se pudo solicitar la apertura de Moonlight.")
             return True
         QTimer.singleShot(0, self._finish_moonlight_handoff)
         return True
@@ -2922,6 +2927,8 @@ class MainWindow(QMainWindow):
         tile_id = os.environ.get(RETURN_TILE_ENV)
         if not self.native_display or not tile_id:
             return
+        if os.environ.get(RETURN_ERROR_ENV) == "1":
+            self.show_runtime_notice("Moonlight se cerró por un error. Puedes volver a abrirlo.", 8000)
         for index, item in enumerate(self.tile_catalog):
             if item["id"] == tile_id:
                 self.focus_index = index
@@ -3533,7 +3540,7 @@ class MainWindow(QMainWindow):
 
     def logout_to_lightdm(self) -> None:
         if self.native_display:
-            self.statusBar().showMessage("Usa Cerrar para salir de Whale en EGLFS.", 5000)
+            self.show_runtime_notice("Usa Cerrar para salir de Whale en EGLFS.")
             return
         self.request_power_action("logout")
 
@@ -3618,7 +3625,7 @@ class MainWindow(QMainWindow):
 
     def open_volume_configurator(self) -> None:
         if self.native_display:
-            self.statusBar().showMessage("La configuración de volúmenes requiere X11.", 5000)
+            self.show_runtime_notice("La configuración de volúmenes requiere X11.")
             return
         import sys
         if getattr(self, "volume_process", None) is not None:
@@ -3725,6 +3732,39 @@ class MainWindow(QMainWindow):
             self.focus_index = index
             self._focus_card()
         self._activate_app(index)
+
+    def show_runtime_notice(self, message: str, duration: int = 5000) -> None:
+        if not hasattr(self, "runtime_notice"):
+            self.runtime_notice = QLabel(self.centralWidget())
+            self.runtime_notice.setObjectName("runtimeNotice")
+            self.runtime_notice.setTextFormat(Qt.TextFormat.PlainText)
+            self.runtime_notice.setWordWrap(True)
+            self.runtime_notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.runtime_notice.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.runtime_notice_timer = QTimer(self)
+            self.runtime_notice_timer.setSingleShot(True)
+            self.runtime_notice_timer.timeout.connect(self.runtime_notice.hide)
+        if QSettings("MediaCenter", "MediaCenterUI").value("language", "es") == "en":
+            message = EN.get(message, message)
+        self.runtime_notice.setText(message)
+        self._position_runtime_notice()
+        self.runtime_notice.show()
+        self.runtime_notice.raise_()
+        self.runtime_notice_timer.start(duration)
+
+    def _position_runtime_notice(self) -> None:
+        notice = getattr(self, "runtime_notice", None)
+        if notice is None:
+            return
+        scale = self._scale or 1
+        area = self.centralWidget().rect()
+        notice.ensurePolished()
+        margin = round(24 * scale)
+        text_width = notice.fontMetrics().horizontalAdvance(notice.text())
+        width = max(1, min(area.width() - 2 * margin, round(900 * scale), text_width + round(42 * scale)))
+        height = max(round(48 * scale), notice.heightForWidth(width))
+        notice.setGeometry((area.width() - width) // 2, max(0, area.height() - height - round(88 * scale)),
+                           width, height)
 
     def show_error(self, message: str) -> None:
         QMessageBox.warning(self, "No se pudo completar", message)

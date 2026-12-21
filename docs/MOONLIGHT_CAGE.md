@@ -7,7 +7,7 @@ PYTHONPATH=src QT_QPA_EGLFS_INTEGRATION=eglfs_kms \
   python3 -m media_center.supervisor --platform eglfs --moonlight-cage --config config/defaults.toml
 ```
 
-Select the tile configured as `flatpak run com.moonlight_stream.Moonlight`. Whale saves only that tile's ID in the supervisor's temporary directory and exits through its usual close handler. The supervisor waits for Whale to exit, runs the fixed Cage/Moonlight command, waits for Cage to exit, and reopens Whale with the original tile highlighted. A Moonlight launch failure is logged and returns to Whale. A supervisor shutdown signal ends the session.
+Select the tile configured as `flatpak run com.moonlight_stream.Moonlight`. Whale saves only that tile's ID in the supervisor's temporary directory and exits through its usual close handler. The supervisor waits for Whale to exit, runs the fixed Cage/Moonlight command, waits for Cage to exit, and reopens Whale with the original tile highlighted. A Moonlight failure is logged and Whale displays a temporary notice on return. A supervisor shutdown signal ends the session.
 
 The option applies only to the experimental supervised EGLFS run. The ordinary X11 launcher and other tiles keep their existing behavior. The supervisor does not stop or start LightDM itself. Use the existing reversible local test procedure to make the physical seat available.
 
@@ -21,3 +21,5 @@ The option applies only to the experimental supervised EGLFS run. The ordinary X
 - At the end of the comparison Moonlight exited normally and Whale reopened on EGLFS. After the test supervisor was stopped, LightDM and the original Rii permissions were verified.
 - The tester confirmed that the physical Xbox controller worked in Whale on EGLFS, during Moonlight playback, and again after returning to Whale in an earlier run.
 - A later physical test confirmed the Rii, standalone keyboard and standalone mouse with Qt evdev discovery and a temporary seat-scoped udev rule. The controller did not respond in that run. Debian detected it and granted the user access, and both the VNC and physical Whale instances had its device open. Which process had exclusive capture was not verified. Repeat the controller test with only the physical Whale instance attempting capture.
+- A controlled VNC :2 test simulated Cage exiting with status 7. The supervisor reopened an isolated Whale instance, and the test confirmed the visible recovery notice and restored Moonlight tile. This test used X11 for the recovery window and left the physical session untouched.
+- The recovery notice and the EGLFS availability messages appear in an in-window panel that does not take keyboard focus. A VNC :2 smoke test also verified the separate in-window keyboard path: the tile editor accepted typed text, Esc cancelled an edit, and the emoji search received its query directly without desktop text injection. The keyboard smoke test did not use physical EGLFS output.

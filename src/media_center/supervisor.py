@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from .handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_TILE_ENV
+from .handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV
 
 
 LOG = logging.getLogger("whale-supervisor")
@@ -75,7 +75,7 @@ def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
     ]
     cage_env = os.environ.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "QT_QPA_PLATFORM",
-                "QT_QPA_EGLFS_INTEGRATION", REQUEST_PATH_ENV, RETURN_TILE_ENV):
+                "QT_QPA_EGLFS_INTEGRATION", REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
         cage_env.pop(key, None)
     cage_env.setdefault("LIBSEAT_BACKEND", "logind")
     return cage_command, cage_env
@@ -87,6 +87,7 @@ def run_moonlight_session(whale_command: list[str]) -> int:
         request = Path(directory) / "moonlight.json"
         whale_env = os.environ | {REQUEST_PATH_ENV: str(request)}
         whale_env.pop(RETURN_TILE_ENV, None)
+        whale_env.pop(RETURN_ERROR_ENV, None)
         while True:
             result = supervise(whale_command, "Whale on eglfs", env=whale_env,
                                handoff_status=MOONLIGHT_EXIT_STATUS)
@@ -103,6 +104,9 @@ def run_moonlight_session(whale_command: list[str]) -> int:
             result = supervise(cage_command, "Moonlight on Cage", env=cage_env)
             if result:
                 LOG.warning("Returning to Whale after Moonlight exit status %s", result)
+                whale_env[RETURN_ERROR_ENV] = "1"
+            else:
+                whale_env.pop(RETURN_ERROR_ENV, None)
             whale_env[RETURN_TILE_ENV] = tile_id
 
 
