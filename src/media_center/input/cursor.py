@@ -2,9 +2,11 @@ import ctypes
 
 
 class CursorVisibility:
-    def __init__(self):
+    def __init__(self, enabled=True):
         self.display = None
         self.hidden = False
+        if not enabled:
+            return
         try:
             self.x = ctypes.CDLL("libX11.so.6")
             self.f = ctypes.CDLL("libXfixes.so.3")

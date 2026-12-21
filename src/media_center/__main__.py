@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -16,15 +17,18 @@ from .i18n import InterfaceLanguage
 def main() -> int:
     parser = argparse.ArgumentParser(description="Interfaz multimedia a pantalla completa")
     parser.add_argument("--config", help="Ruta de configuración TOML")
+    parser.add_argument("--platform", choices=("xcb", "eglfs"), help="Seleccionar la plataforma gráfica de Qt")
     args = parser.parse_args()
 
+    if args.platform:
+        os.environ["QT_QPA_PLATFORM"] = args.platform
     with graphics_startup() as renderer:
         app, window = create_window(args.config, renderer)
     return app.exec()
 
 
 def create_window(config, renderer):
-    app = QApplication(sys.argv)
+    app = QApplication([sys.argv[0]])
     app.setProperty("renderer", renderer)
     app.setApplicationName("Media Center UI")
     app.setStyle("Fusion")
@@ -35,7 +39,7 @@ def create_window(config, renderer):
     family = "DejaVu Sans" if "DejaVu Sans" in QFontDatabase.families() else QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
     app.setFont(QFont(family))
     window = MainWindow(load_config(config))
-    if window.config["ui"].get("fullscreen", True):
+    if app.platformName() == "eglfs" or window.config["ui"].get("fullscreen", True):
         window.showFullScreen()
     else:
         window.show()

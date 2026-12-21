@@ -577,7 +577,8 @@ class CarouselHomePage(QWidget):
         layout.addWidget(self.scroll, 0, Qt.AlignmentFlag.AlignTop)
         self.quick_ribbon = None
         quick_setting = QSettings("MediaCenter", "MediaCenterUI").value("carousel/quick", False, type=bool)
-        if os.environ.get("WHALE_QUICK_CAROUSEL", "1" if quick_setting else "0") == "1":
+        quick_default = quick_setting and QApplication.platformName() != "eglfs"
+        if os.environ.get("WHALE_QUICK_CAROUSEL", "1" if quick_default else "0") == "1":
             try:
                 from PySide6.QtQuickWidgets import QQuickWidget
                 from PySide6.QtCore import QUrl
@@ -2200,7 +2201,8 @@ class ReturnHint(QLabel):
 class MainWindow(QMainWindow):
     def __init__(self, config: dict):
         super().__init__()
-        self.cursor_visibility = CursorVisibility()
+        self.native_display = QApplication.platformName() == "eglfs"
+        self.cursor_visibility = CursorVisibility(enabled=not self.native_display)
         self.desktop_hotkey = DesktopHotkey(self)
         self.kiosk_process = None
         self.returning_to_menu = False
@@ -2866,6 +2868,9 @@ class MainWindow(QMainWindow):
     def _activate_app(self, index: int) -> None:
         item = self.tile_catalog[index]
         kind, value = item["type"], item["value"]
+        if self.native_display and (kind != "builtin" or value == "desktop"):
+            self.statusBar().showMessage("Esta opción requiere iniciar Whale en X11.", 5000)
+            return
         if kind == "builtin" and value == "bluetooth":
             self.open_bluetooth()
             return
@@ -3482,6 +3487,9 @@ class MainWindow(QMainWindow):
         self.options_dialog.setFocus()
 
     def logout_to_lightdm(self) -> None:
+        if self.native_display:
+            self.statusBar().showMessage("Usa Cerrar para salir de Whale en EGLFS.", 5000)
+            return
         self.request_power_action("logout")
 
     def perform_confirmed_action(self, action: str) -> None:
@@ -3500,6 +3508,9 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(5000, lambda: setattr(self, "_close_confirmed", False))
 
     def open_quick_menu(self) -> None:
+        if self.native_display:
+            self.open_options()
+            return
         if self.options_dialog is not None and self.options_dialog.isVisible():
             return
         if not hasattr(self, "quick_menu"):
@@ -3561,6 +3572,9 @@ class MainWindow(QMainWindow):
             self._quick_menu_button = None
 
     def open_volume_configurator(self) -> None:
+        if self.native_display:
+            self.statusBar().showMessage("La configuración de volúmenes requiere X11.", 5000)
+            return
         import sys
         if getattr(self, "volume_process", None) is not None:
             return
@@ -3749,7 +3763,8 @@ class MainWindow(QMainWindow):
         elif event.key() == Qt.Key.Key_Escape:
             self.go_back()
         elif event.key() == Qt.Key.Key_F11:
-            self.showNormal() if self.isFullScreen() else self.showFullScreen()
+            if not self.native_display:
+                self.showNormal() if self.isFullScreen() else self.showFullScreen()
         else:
             super().keyPressEvent(event)
 
