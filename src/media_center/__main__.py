@@ -6,6 +6,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QTimer
 
 from .config import load_config
 from .ui.main_window import MainWindow
@@ -43,6 +44,7 @@ def create_window(config, renderer):
         window.showFullScreen()
     else:
         window.show()
+    QTimer.singleShot(0, window.restore_supervised_tile)
     return app, window
 
 

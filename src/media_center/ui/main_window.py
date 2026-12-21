@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 from pathlib import Path
+import shlex
 import tomllib
 import re
 import socket
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..input.controller import Controller
+from ..handoff import MOONLIGHT_COMMAND, MOONLIGHT_EXIT_STATUS, REQUEST_PATH_ENV, RETURN_TILE_ENV
 from ..input.resync import ControllerResync
 from ..input.cursor import CursorVisibility
 from ..input.desktop_hotkey import DesktopHotkey
@@ -2868,6 +2870,8 @@ class MainWindow(QMainWindow):
     def _activate_app(self, index: int) -> None:
         item = self.tile_catalog[index]
         kind, value = item["type"], item["value"]
+        if self.native_display and self._request_moonlight_handoff(item):
+            return
         if self.native_display and (kind != "builtin" or value == "desktop"):
             self.statusBar().showMessage("Esta opción requiere iniciar Whale en X11.", 5000)
             return
@@ -2878,7 +2882,6 @@ class MainWindow(QMainWindow):
             if value == "desktop":
                 self.enter_desktop()
         elif kind == "command":
-            import shlex
             argv = shlex.split(value)
             if item.get("kiosk", False):
                 self.launch_web_kiosk(argv)
@@ -2888,6 +2891,48 @@ class MainWindow(QMainWindow):
                 self.launch_configured_tile(argv, item.get("background", False))
         elif kind == "executable":
             self.launch_configured_tile([value], item.get("background", False))
+
+    def _request_moonlight_handoff(self, item: dict) -> bool:
+        destination = os.environ.get(REQUEST_PATH_ENV)
+        if not destination or item["type"] != "command" or item.get("kiosk"):
+            return False
+        try:
+            argv = tuple(shlex.split(item["value"]))
+        except ValueError:
+            return False
+        if argv != MOONLIGHT_COMMAND:
+            return False
+        target = Path(destination)
+        try:
+            temp = target.with_suffix(".tmp")
+            temp.write_text(json.dumps(item["id"]), encoding="utf-8")
+            temp.replace(target)
+        except OSError as error:
+            self.statusBar().showMessage(f"No se pudo solicitar Moonlight: {error}", 5000)
+            return True
+        QTimer.singleShot(0, self._finish_moonlight_handoff)
+        return True
+
+    def _finish_moonlight_handoff(self) -> None:
+        self._close_confirmed = True
+        if self.close():
+            QApplication.instance().exit(MOONLIGHT_EXIT_STATUS)
+
+    def restore_supervised_tile(self) -> None:
+        tile_id = os.environ.get(RETURN_TILE_ENV)
+        if not self.native_display or not tile_id:
+            return
+        for index, item in enumerate(self.tile_catalog):
+            if item["id"] == tile_id:
+                self.focus_index = index
+                page = self.carousel_page
+                if index in page.tile_app_indices:
+                    page.selected = page.tile_app_indices.index(index)
+                    page._update_selected()
+                    if page.quick_ribbon is None:
+                        page._scroll_to_selected(False)
+                self._focus_card()
+                return
 
     def launch_web_kiosk(self, argv):
         from pathlib import Path

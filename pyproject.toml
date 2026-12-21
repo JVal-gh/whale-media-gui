@@ -14,6 +14,7 @@ controller = ["evdev>=1.6; sys_platform == 'linux'"]
 
 [project.scripts]
 media-center-ui = "media_center.__main__:main"
+whale-supervisor = "media_center.supervisor:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
