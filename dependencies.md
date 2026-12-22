@@ -43,6 +43,8 @@ If using a virtual environment, create it with `--system-site-packages` to acces
 
 ### Native supervisor
 
+For [native login](docs/NATIVE_LOGIN.md), `--eglfs` adds KMS support, kbd, procps and Qt 6 QML modules for QtQuick, Window, QtQml, Models and WorkerScript. LightDM must already be enabled and running.
+
 For EGLFS with on-demand XFCE and manual X11 fallback, install `xinit`, `xauth`, `xserver-xorg`, `xfwm4` and `dbus-daemon`. Use `xserver-xephyr` for nested X11 tests or `cage` and `flatpak` for the optional Moonlight handoff. See [Whale supervisor](docs/SUPERVISOR.md) for the launch commands and local VT requirements.
 
 ### Experimental Qt Quick carousel
@@ -102,6 +104,8 @@ systemctl --user status whale-controller-monitor.service
 ```
 
 ## Español
+
+Para el [inicio nativo](docs/NATIVE_LOGIN.md), `--eglfs` añade soporte KMS, kbd, procps y los módulos QML de Qt 6 para QtQuick, Window, QtQml, Models y WorkerScript. LightDM debe estar habilitado y activo.
 
 Para EGLFS con XFCE bajo demanda y recuperación manual a X11, instala `xinit`, `xauth`, `xserver-xorg`, `xfwm4` y `dbus-daemon`. Usa `xserver-xephyr` para pruebas X11 anidadas o `cage` y `flatpak` para la apertura opcional de Moonlight. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para los comandos y requisitos de la consola local.
 

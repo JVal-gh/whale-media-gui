@@ -1,0 +1,3 @@
+# Telink Rii receiver on the test NUC. Grant access only to the active seat.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_VENDOR_ID}=="05ac", ENV{ID_MODEL_ID}=="0257", ENV{ID_SERIAL}=="Telink_Wireless_Receiver", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_VENDOR_ID}=="05ac", ENV{ID_MODEL_ID}=="0257", ENV{ID_SERIAL}=="Telink_Wireless_Receiver", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"

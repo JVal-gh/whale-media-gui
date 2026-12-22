@@ -5,11 +5,17 @@ cd -- "$(dirname -- "$0")"
 fail() { echo "Whale: $*" >&2; exit 1; }
 moonlight=yes
 dry=no
+boot=keep
+auto=no
 while (($#)); do
     case "$1" in
+        --eglfs|--x11)
+            [[ $boot == keep ]] || fail "Selecciona un solo modo de arranque."
+            boot=${1#--} ;;
+        --autologin) auto=yes ;;
         --dry-run) dry=yes ;;
         --without-moonlight) moonlight=no ;;
-        -h|--help) echo "bash install.sh [--dry-run] [--without-moonlight]"; exit 0 ;;
+        -h|--help) echo "bash install.sh [--dry-run] [--without-moonlight] [--eglfs [--autologin] | --x11]"; exit 0 ;;
         *) fail "Opción desconocida: $1" ;;
     esac
     shift
@@ -17,6 +23,13 @@ done
 ((EUID != 0)) || fail "Ejecuta bash install.sh como usuario, sin sudo."
 . /etc/os-release
 [[ $ID == debian && $VERSION_ID == 13 ]] || fail "Este instalador está preparado para Debian 13."
+[[ $auto == no || $boot == eglfs ]] || fail "--autologin requiere --eglfs"
+if [[ $boot == x11 ]]; then
+    if [[ $dry == yes ]]; then echo "Restaurar LightDM sin cambiar la sesión actual"; exit 0; fi
+    sudo bash packaging/native-setup.sh x11
+    echo "LightDM se iniciará en el siguiente arranque."
+    exit 0
+fi
 app="$HOME/.local/share/whale-media-gui"
 config="$HOME/.config/media-center-ui/defaults.toml"
 unit=whale-controller-monitor.service
@@ -39,6 +52,12 @@ else
     packages+=(pipewire-audio libspa-0.2-bluetooth)
 fi
 if [[ $moonlight == yes ]]; then packages+=(flatpak ca-certificates); fi
+if [[ $boot == eglfs ]]; then
+    packages+=(kbd xinit xauth xserver-xorg dbus-daemon libqt6opengl6 procps
+        qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml
+        qml6-module-qtqml-models qml6-module-qtqml-workerscript)
+    echo "EGLFS tty3. Inicio automático: $auto"
+fi
 if [[ $dry == yes ]]; then
     echo "Destino: $app. Monitor: $units/$unit. Moonlight: $moonlight"
     exec apt-get -s --no-remove install "${packages[@]}"
@@ -46,6 +65,18 @@ fi
 [[ -n ${DISPLAY:-} ]] || fail "Abre una terminal en la sesión XFCE/X11 de destino."
 systemctl --user show-environment >/dev/null || fail "No se puede acceder a systemd de usuario."
 command -v sudo >/dev/null || fail "Este usuario necesita sudo."
+if [[ $boot == eglfs ]]; then
+    [[ -c /dev/dri/card0 || -c /dev/dri/card1 ]] || fail "No se detecta un dispositivo DRM."
+    systemctl is-active --quiet lightdm.service || fail "Se requiere LightDM activo."
+    for entry in "${XDG_CONFIG_HOME:-$HOME/.config}"/autostart/*.desktop; do
+        [[ -f $entry ]] || continue
+        grep -Eiq '^(Hidden=true|X-GNOME-Autostart-enabled=false)$' "$entry" && continue
+        if grep -Esq '^Exec=.*(media_center|whale-media-gui)' "$entry"; then
+            fail "Desactiva el inicio automático de Whale en XFCE antes de activar EGLFS."
+        fi
+    done
+    if [[ $auto == yes ]]; then echo "Aviso: cualquier persona con acceso físico podrá usar tu sesión."; fi
+fi
 sudo -v
 sudo apt-get update
 sudo apt-get install -y --no-remove "${packages[@]}"
@@ -84,6 +115,7 @@ fi
 mkdir -p "$app" "$units" "$apps" "$(dirname "$config")" "$HOME/.local/bin"
 stage=$(mktemp -d "$app/build.XXXXXXXX")
 mkdir "$stage/src"
+install -m 755 packaging/whale-login.sh "$stage/"
 tar -C src --exclude=__pycache__ --exclude=_qt_gl -cf - media_center | tar -C "$stage/src" -xf -
 if [[ ! -e $config ]]; then
     /usr/bin/python3 - "$config" <<'PY'
@@ -142,3 +174,9 @@ fi
 if ! timeout 6 bluetoothctl list | grep -q .; then echo "Aviso: no se detecta un adaptador Bluetooth."; fi
 echo "Whale instalado. Ábrelo desde Aplicaciones o ejecuta ~/.local/bin/whale-media-gui"
 echo "Configuración: $config"
+
+if [[ $boot == eglfs ]]; then
+    PYTHONPATH="$stage/src" /usr/bin/python3 -m media_center.supervisor --help >/dev/null
+    sudo bash packaging/native-setup.sh eglfs "$auto"
+    echo "EGLFS se activará al reiniciar. Para volver a LightDM: bash install.sh --x11"
+fi

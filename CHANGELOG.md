@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.11
+
+### English
+
+- Add optional EGLFS boot on tty3 with manual login or one automatic login per boot. The regular installer preserves the existing boot mode.
+- Add a reversible LightDM setup, active-seat permissions for the Telink Rii receiver and a first automatic boot check that follows the supervisor during XFCE and Cage handoffs.
+- Check for conflicting XFCE autostart entries and document recovery. Run `bash tools/test-native-login.sh` as a regular user on Debian to test setup and rollback with simulated services.
+- Validation covered native login and XFCE return on the NUC prototype, APT simulations and isolated installer tests. A clean installation and real failure recovery with the packaged scripts still need a separate machine or test window.
+
+### Español
+
+- Inicio opcional en EGLFS sobre tty3 con contraseña o acceso automático una vez por arranque. El instalador habitual conserva el modo de inicio.
+- Configuración reversible de LightDM, permisos del receptor Telink Rii para la sesión activa y comprobación del supervisor durante el primer inicio automático, incluso al usar XFCE o Cage.
+- Detección de conflictos con el inicio automático de XFCE y guía de recuperación. Ejecuta `bash tools/test-native-login.sh` como usuario normal en Debian para probar la instalación y la reversión con servicios simulados.
+- Se probaron el inicio nativo y el retorno de XFCE en el prototipo del NUC, la simulación de APT y el instalador aislado. Quedan pendientes una instalación limpia y la recuperación ante un fallo real con los scripts empaquetados.
+
 ## v0.0.10
 
 ### English

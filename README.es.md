@@ -4,7 +4,7 @@
 
 [English](README.md) | [Español](README.es.md)
 
-La [versión 0.0.10](CHANGELOG.md#v0010) añade el [supervisor de Whale](docs/SUPERVISOR.md), XFCE bajo demanda y la recuperación manual a X11. La rama principal anterior está disponible como `legacy`.
+La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs/NATIVE_LOGIN.md) en tty3, con acceso automático opcional y retorno a LightDM. La rama principal anterior sigue disponible como `legacy`.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
@@ -26,6 +26,8 @@ Desde el directorio del proyecto, abre una terminal de XFCE/X11 en Debian 13. Us
 ```bash
 bash install.sh
 ```
+
+Para una TV dedicada, usa `bash install.sh --eglfs`. Añade `--autologin` solo si cualquier persona con acceso físico puede usar tu cuenta. Recupera el arranque gráfico gestionado con `bash install.sh --x11`. Reinicia manualmente tras cambiar de modo. El instalador sin opciones conserva el arranque existente.
 
 Abre **Whale Media GUI** desde Aplicaciones o el escritorio. El instalador configura Blueman, BlueZ, el monitor Xbox, OpenGL, Firefox ESR y Moonlight. Prepara el asistente de automontaje sin elegir un disco. Usa `bash install.sh --dry-run` para simular APT o `--without-moonlight` para omitir Flatpak. Jellyfin se puede añadir después desde el gestor de tiles. Más detalles en [dependencies.md](dependencies.md).
 

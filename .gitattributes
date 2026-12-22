@@ -9,3 +9,4 @@ packaging/whale-media-gui text eol=lf
 *.json text eol=lf
 *.png binary
 *.ttf binary
+*.timer text eol=lf

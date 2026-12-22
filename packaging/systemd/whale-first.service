@@ -1,0 +1,7 @@
+[Unit]
+Description=Verify the first Whale console login
+ConditionPathExists=/var/lib/whale-first-pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/whale-first-check
