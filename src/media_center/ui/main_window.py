@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
+from contextlib import contextmanager
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import shlex
@@ -13,7 +16,7 @@ import time
 
 from PySide6.QtCore import (
     QAbstractAnimation, QEasingCurve, QEvent, QProcess, QProcessEnvironment, QPoint, QRectF, QPropertyAnimation, QSaveFile, QSettings, Qt, QIODevice,
-    QTimer, QVariantAnimation, Signal, QRect, QSize,
+    QTimer, QVariantAnimation, Signal, QRect, QSize, QLockFile,
 )
 from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QPixmap
 from PySide6.QtGui import QIntValidator, QCursor
@@ -324,11 +327,13 @@ class ThemeTile(QFrame):
         super().mousePressEvent(event)
 
 
-DEFAULT_APP_ITEMS = (
-    ("◉", "Moonlight", "Conéctate a tu PC gaming", True),
-    ("⌁", "Bluetooth", "Mando y dispositivos", False),
-    ("▣", "Ver escritorio", "Ver el escritorio de XFCE", False),
+DEFAULT_BUILTIN_TILES = (
+    ("builtin-0", "moonlight", "◉", "Moonlight", "Conéctate a tu PC gaming"),
+    ("builtin-1", "bluetooth", "⌁", "Bluetooth", "Mando y dispositivos"),
+    ("builtin-2", "desktop", "▣", "Ver escritorio", "Ver el escritorio de XFCE"),
 )
+DEFAULT_APP_ITEMS = tuple((icon, name, desc, value == "moonlight")
+                          for _, value, icon, name, desc in DEFAULT_BUILTIN_TILES)
 
 APP_ITEMS = DEFAULT_APP_ITEMS
 
@@ -336,8 +341,23 @@ def tile_catalog_path() -> Path:
     return Path.home() / ".config" / "media-center-ui" / "tiles.json"
 
 
-def load_tile_catalog(config) -> list[dict]:
-    import shlex
+def _valid_tile(item) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if not all(isinstance(item.get(key), str) for key in ("id", "name", "description", "icon", "type", "value")):
+        return False
+    if not all(item[key].strip() for key in ("id", "name", "value")):
+        return False
+    kind = item["type"]
+    if kind == "builtin":
+        if item["value"] not in ("moonlight", "jellyfin", "bluetooth", "desktop"):
+            return False
+    elif kind not in ("command", "executable"):
+        return False
+    return all(key not in item or isinstance(item[key], bool) for key in ("background", "kiosk"))
+
+
+def load_tile_catalog(config, *, migrate_on_load=True) -> list[dict]:
     def normalize(items):
         for item in items:
             if item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin"):
@@ -345,32 +365,115 @@ def load_tile_catalog(config) -> list[dict]:
                 argv = config["apps"]["moonlight"] if name == "moonlight" else ["xdg-open", config["apps"]["jellyfin_url"]]
                 item.update(type="command", value=shlex.join(argv))
                 item.setdefault("background", name == "moonlight")
+            if item["type"] == "builtin" and item["value"] == "desktop" and item["name"] == "Salir al escritorio":
+                item["name"] = "Ver escritorio"
         return items
+
+    def defaults():
+        return normalize([{"id": tile_id, "icon": icon, "name": name, "description": desc,
+                           "type": "builtin", "value": value}
+                          for tile_id, value, icon, name, desc in DEFAULT_BUILTIN_TILES])
+
     path = tile_catalog_path()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        items = data.get("tiles", [])
-        valid = [item for item in items if all(k in item for k in ("id", "name", "description", "icon", "type", "value"))]
-        if valid:
-            migrate = any(item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin") for item in valid)
-            for item in valid:
-                if item["type"] == "builtin" and item["value"] == "desktop" and item["name"] == "Salir al escritorio":
-                    item["name"] = "Ver escritorio"
-            normalize(valid)
-            if migrate:
+        original = path.read_bytes()
+        data = json.loads(original.decode("utf-8"))
+    except FileNotFoundError:
+        return defaults()
+    except (OSError, ValueError, RecursionError) as error:
+        logging.getLogger(__name__).warning("Could not read the tile catalog: %s", error)
+        return defaults()
+
+    # Catalogs predating the version field use the same fields as version 1.
+    version = data.get("version", 1) if isinstance(data, dict) else None
+    if type(version) is not int or version != 1 or not isinstance(data.get("tiles"), list):
+        logging.getLogger(__name__).warning("Unsupported tile catalog schema")
+        return defaults()
+
+    items = data["tiles"]
+    valid = []
+    ids = set()
+    for item in items:
+        if _valid_tile(item) and item["id"] not in ids:
+            ids.add(item["id"])
+            valid.append(item)
+    complete = len(valid) == len(items)
+    if not complete:
+        logging.getLogger(__name__).warning("Skipped %d invalid or duplicate tiles", len(items) - len(valid))
+    if not valid:
+        return defaults()
+
+    migrate = any(item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin") for item in valid)
+    normalize(valid)
+    if migrate and complete and migrate_on_load:
+        try:
+            with _tile_write_lock():
+                _check_tile_revision(path, original)
                 save_tile_catalog(valid)
-            return valid
-    except (OSError, ValueError, TypeError, AttributeError):
-        pass
-    return normalize([{"id": f"builtin-{i}", "icon": icon, "name": name, "description": desc,
-             "type": "builtin", "value": ("moonlight", "bluetooth", "desktop")[i]}
-            for i, (icon, name, desc, _hero) in enumerate(DEFAULT_APP_ITEMS)])
+        except OSError as error:
+            logging.getLogger(__name__).warning("Could not save the tile catalog migration: %s", error)
+    return valid
 
 
 def save_tile_catalog(items: list[dict]) -> None:
-    path = tile_catalog_path()
+    _save_json(tile_catalog_path(), {"version": 1, "tiles": items})
+
+
+class TileRevisionConflict(OSError):
+    pass
+
+
+@contextmanager
+def _tile_write_lock():
+    path = tile_catalog_path().with_name("tiles.lock")
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = (json.dumps({"version": 1, "tiles": items}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    lock = QLockFile(str(path))
+    if not lock.tryLock(0):
+        raise OSError("Otra sesión está guardando los tiles o no se pudo abrir el bloqueo.")
+    try:
+        yield
+    finally:
+        lock.unlock()
+
+
+def _tile_revision(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _check_tile_revision(path: Path, expected: bytes | None) -> None:
+    if _tile_revision(path) != expected:
+        raise TileRevisionConflict(path.name)
+
+
+def _save_tile_editor(items: list[dict], revisions: tuple[bytes | None, bytes | None]) -> None:
+    catalog_path = tile_catalog_path()
+    order_path = CarouselHomePage._order_path()
+    catalog_revision, order_revision = revisions
+    with _tile_write_lock():
+        _check_tile_revision(catalog_path, catalog_revision)
+        _check_tile_revision(order_path, order_revision)
+        save_tile_catalog(items)
+        try:
+            CarouselHomePage._write_order([item["id"] for item in items])
+        except OSError:
+            if catalog_revision is None:
+                catalog_path.unlink()
+            else:
+                _save_bytes(catalog_path, catalog_revision)
+            raise
+
+
+def _save_json(path: Path, payload: dict) -> bytes:
+    data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _save_bytes(path, data)
+    return data
+
+
+def _save_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     output = QSaveFile(str(path))
     if not output.open(QIODevice.OpenModeFlag.WriteOnly):
         raise OSError(output.errorString())
@@ -497,14 +600,19 @@ class CarouselHomePage(QWidget):
     optionsRequested = Signal()
     logoutRequested = Signal()
 
-    def __init__(self, storage_status=None):
+    def __init__(self, catalog: list[dict], storage_status=None):
         super().__init__()
         self.setObjectName("root")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.scale = 1.0
         self.selected = 0
         self.logout_focused = False
-        self.ordered_indices = self._load_order()
+        self.catalog = catalog
+        try:
+            self.order_revision = _tile_revision(self._order_path())
+        except OSError:
+            self.order_revision = None
+        self.ordered_indices = self._parse_order(catalog, self.order_revision)
         self.reordering = False
         layout = QVBoxLayout(self)
         self.outer_layout = layout
@@ -708,24 +816,49 @@ class CarouselHomePage(QWidget):
         return Path.home() / ".config" / "media-center-ui" / "carousel-order.json"
 
     @classmethod
-    def _load_order(cls) -> list[int]:
+    def _load_order(cls, catalog: list[dict]) -> list[int]:
         try:
-            data = json.loads(cls._order_path().read_text(encoding="utf-8"))
-            names = data.get("order", [])
-            lookup = {item[1]: i for i, item in enumerate(APP_ITEMS)}
-            indices = list(dict.fromkeys(lookup[name] for name in names if name in lookup))
-            return indices + [i for i in range(len(APP_ITEMS)) if i not in indices]
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass
-        return list(range(len(APP_ITEMS)))
+            revision = _tile_revision(cls._order_path())
+        except OSError:
+            revision = None
+        return cls._parse_order(catalog, revision)
+
+    @staticmethod
+    def _parse_order(catalog: list[dict], revision: bytes | None) -> list[int]:
+        default_order = list(range(len(catalog)))
+        if revision is None:
+            return default_order
+        try:
+            data = json.loads(revision.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return default_order
+        if not isinstance(data, dict):
+            return default_order
+        version = data.get("version", 1)
+        order = data.get("order")
+        if type(version) is not int or version not in (1, 2) or not isinstance(order, list):
+            return default_order
+
+        key = "name" if version == 1 else "id"
+        remaining = defaultdict(deque)
+        for index, item in enumerate(catalog):
+            remaining[item[key]].append(index)
+        indices = []
+        for value in order:
+            if isinstance(value, str) and remaining.get(value):
+                indices.append(remaining[value].popleft())
+        ordered = set(indices)
+        return indices + [index for index in default_order if index not in ordered]
+
+    @classmethod
+    def _write_order(cls, ids: list[str]) -> bytes:
+        return _save_json(cls._order_path(), {"version": 2, "order": ids})
 
     def _save_order(self) -> None:
-        path = self._order_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        names = [APP_ITEMS[index][1] for index in self.tile_app_indices]
-        temporary = path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps({"order": names}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(path)
+        ids = [self.catalog[index]["id"] for index in self.tile_app_indices]
+        with _tile_write_lock():
+            _check_tile_revision(self._order_path(), self.order_revision)
+            self.order_revision = self._write_order(ids)
 
     def _update_selected(self, animate_sizes: bool = False) -> None:
         app_index = self.tile_app_indices[self.selected]
@@ -760,8 +893,17 @@ class CarouselHomePage(QWidget):
         if target < 0 or target >= len(self.tile_app_indices):
             return
         if self.reordering:
+            previous = self.selected
             self._move_selected_tile(target)
-            self._save_order()
+            try:
+                self._save_order()
+            except OSError as error:
+                self._move_selected_tile(previous)
+                if isinstance(error, TileRevisionConflict):
+                    message = "El orden cambió en otra sesión. Reinicia la interfaz para cargarlo."
+                else:
+                    message = f"No se pudo guardar el orden: {error}"
+                self.window().show_runtime_notice(message)
         else:
             self.selected = target
         self._update_selected(animate_sizes=True)
@@ -809,8 +951,6 @@ class CarouselHomePage(QWidget):
     def toggle_reorder(self) -> None:
         self.reordering = not self.reordering
         self._update_selected(animate_sizes=True)
-        if not self.reordering:
-            self._save_order()
 
     def select_app(self, app_index: int) -> None:
         target = self.tile_app_indices.index(app_index)
@@ -2274,7 +2414,7 @@ class MainWindow(QMainWindow):
         self._scale_timer.timeout.connect(self._apply_responsive_scale)
         self.options_dialog: ThemeOptionsDialog | None = None
         self.system_settings: SystemSettings | None = None
-        self.tile_manager: TileManagerDialog | None = None
+        self.tile_manager: TileManager | None = None
         self.power_dialog: PowerConfirmationDialog | None = None
         self.resync_panel = ResyncPanel(self)
         self.bluetooth_dialog = None
@@ -2377,7 +2517,7 @@ class MainWindow(QMainWindow):
         self.status = None
         self.cards.clear()
         if self.active_theme == "carousel":
-            page = self.carousel_page = CarouselHomePage(self.storage_status)
+            page = self.carousel_page = CarouselHomePage(self.tile_catalog, self.storage_status)
             page.optionsRequested.connect(self.open_quick_menu)
             page.logoutRequested.connect(self.logout_to_lightdm)
             page.activateItem.connect(self.activate_card)
@@ -3738,16 +3878,25 @@ class MainWindow(QMainWindow):
     def open_tile_manager(self) -> None:
         if hasattr(self, "quick_menu"):
             self.quick_menu.close()
-        order = self.carousel_page.tile_app_indices if self.carousel_page else CarouselHomePage._load_order()
-        items = [self.tile_catalog[i] for i in order if 0 <= i < len(self.tile_catalog)]
-        items.extend(item for i, item in enumerate(self.tile_catalog) if i not in order)
-        if self.tile_manager is None:
-            self.tile_manager = TileManager(items, self)
-            self.tile_manager.accepted.connect(self.save_managed_tiles)
-        else:
+        try:
+            with _tile_write_lock():
+                catalog_revision = _tile_revision(tile_catalog_path())
+                order_revision = _tile_revision(CarouselHomePage._order_path())
+                catalog = load_tile_catalog(self.config, migrate_on_load=False)
+        except OSError as error:
+            if self.tile_manager is not None and self.tile_manager.isVisible():
+                self.tile_manager.show_save_problem("No se pudieron recargar los tiles", str(error))
+            else:
+                self.show_error(f"No se pudo cargar el editor de tiles: {error}")
+            return
+
+        order = CarouselHomePage._parse_order(catalog, order_revision)
+        if self.tile_manager is not None:
+            self.tile_manager.hide()
             self.tile_manager.deleteLater()
-            self.tile_manager = TileManager(items, self)
-            self.tile_manager.accepted.connect(self.save_managed_tiles)
+        self.tile_manager = TileManager([catalog[index] for index in order], self)
+        self.tile_editor_revisions = (catalog_revision, order_revision)
+        self.tile_manager.saveRequested.connect(self.save_managed_tiles)
         self.tile_manager.setGeometry(self.centralWidget().geometry())
         self.tile_manager.show()
         self.tile_manager.raise_()
@@ -3755,14 +3904,24 @@ class MainWindow(QMainWindow):
         self.tile_manager.setFocus()
 
     def save_managed_tiles(self) -> None:
-        if self.tile_manager is not None:
-            self.tile_catalog = self.tile_manager.items
-            save_tile_catalog(self.tile_catalog)
-            path = CarouselHomePage._order_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"order": [item["name"] for item in self.tile_catalog]},
-                                       ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            self.restart_interface()
+        editor = self.tile_manager
+        if editor is None:
+            return
+        try:
+            _save_tile_editor(editor.items, self.tile_editor_revisions)
+        except TileRevisionConflict:
+            editor.show_save_problem(
+                "Los tiles cambiaron",
+                "Otra sesión modificó los tiles o su orden. Recargar descarta tus cambios.",
+                self.open_tile_manager,
+            )
+            return
+        except OSError as error:
+            editor.show_save_problem("No se pudieron guardar los tiles", str(error))
+            return
+
+        editor.accept()
+        self.restart_interface()
 
     def request_power_action(self, action: str) -> None:
         if self.power_dialog is None:

@@ -1,7 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -17,6 +17,8 @@ from .transitions import enable_page_fades
 
 class TileManager(QDialog):
     """Controller-friendly editor hosted inside the main window."""
+
+    saveRequested = Signal()
 
     def __init__(self, items, parent):
         super().__init__(parent)
@@ -37,6 +39,7 @@ class TileManager(QDialog):
         self.index = 0
         self.edit_index = -1
         self.draft = {}
+        self.save_problem_page = None
         self.make_list()
         self.make_editor()
         self.make_browser()
@@ -92,7 +95,7 @@ class TileManager(QDialog):
         layout.addLayout(row)
         buttons = []
         for text, action in (("Añadir", self.add), ("Editar", self.edit),
-                             ("Eliminar", self.ask_delete), ("Guardar cambios", self.accept),
+                             ("Eliminar", self.ask_delete), ("Guardar cambios", lambda: self.saveRequested.emit()),
                              ("Cancelar", self.reject)):
             b = self.button(text, action)
             row.addWidget(b)
@@ -213,6 +216,21 @@ class TileManager(QDialog):
     def back_to_list(self):
         self.refresh()
         self.show_page(self.list_page, self.list_controls)
+
+    def show_save_problem(self, title, detail, reload=None):
+        if self.save_problem_page is not None:
+            self.pages.removeWidget(self.save_problem_page)
+            self.save_problem_page.deleteLater()
+        self.save_problem_page, layout = self.page(title, detail)
+        keep = self.button("Volver a mis cambios", self.back_to_list)
+        layout.addWidget(keep)
+        controls = [keep]
+        if reload is not None:
+            reload_button = self.button("Descartar y recargar", reload)
+            layout.addWidget(reload_button)
+            controls.append(reload_button)
+        layout.addStretch(1)
+        self.show_page(self.save_problem_page, controls)
 
     def ask_delete(self):
         if self.list.currentRow() < 0 or self.locked(self.list.currentRow()) or len(self.items) <= 1:
