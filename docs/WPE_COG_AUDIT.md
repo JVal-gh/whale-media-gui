@@ -1,5 +1,7 @@
 # Auditoría independiente WPE/Cog (0.0.12)
 
+> **Nota histórica/de auditoría:** El módulo `wpe_audit/` se mantiene como banco de pruebas independiente. En producción (desde `v0.0.13`), las sesiones `--web-kiosk` y Moonlight usan **`labwc` + `cog` + `kiosk_bar`** (no `cage`).
+
 Este módulo evalúa **WPE WebKit + Cog** (con y sin **Cage**) frente al kiosco actual de **Firefox** sin modificar el flujo de producción de Whale ni el perfil `~/.local/share/media-center-ui/firefox-kiosk`.
 
 El kiosco Firefox se conserva intacto durante toda la evaluación y solo se marcará como obsoleto cuando se validen todos los ejes de esta auditoría.
