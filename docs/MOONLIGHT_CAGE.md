@@ -1,4 +1,6 @@
-# Experimental Moonlight handoff
+# Experimental Moonlight handoff (historical)
+
+> **Historical reference:** Production Moonlight and `--web-kiosk` handoffs now use `labwc` (Wayland) instead of Cage. This document is kept for historical context from the original PoC.
 
 Run this experiment from an active local Linux VT with access to the display and a recovery plan for LightDM. The supervisor needs Cage and the Moonlight Flatpak available. It uses the same native Wayland command as the standalone Cage test and defaults to the logind seat backend.
 

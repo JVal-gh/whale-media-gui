@@ -43,7 +43,8 @@ packages=(
     blueman bluez bluez-obexd upower pulseaudio-utils dbus-user-session
     libx11-6 libxtst6 libxfixes3 x11-utils iproute2 util-linux xdg-utils xdg-user-dirs
     xfce4-settings xfce4-session xfce4-terminal xfwm4 xfconf polkitd mate-polkit
-    fonts-dejavu-core fonts-noto-color-emoji firefox-esr desktop-file-utils
+    fonts-dejavu-core fonts-noto-color-emoji desktop-file-utils
+    labwc cog gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gstreamer1.0-plugins-bad
     udev libgl1 libgl1-mesa-dri ntfs-3g libglib2.0-bin
 )
 if dpkg-query -W -f='${db:Status-Status}' pulseaudio 2>/dev/null | grep -qx installed; then

@@ -1,6 +1,7 @@
 # Whale Media GUI
 
 - Al abrir un hilo nuevo o retomar trabajo, lee primero [docs/STATUS.md](docs/STATUS.md) y contrástalo con `git status -sb`. Trabaja por módulos pequeños y actualiza el estado al cerrar cada bloque.
+- Antes de rastrear el código para responder cómo funciona algo o qué dependencias usa el proyecto, consulta primero `docs/` y [DEPENDENCIAS-Y-FLUJOS.md](DEPENDENCIAS-Y-FLUJOS.md). Cuando hagas cambios estructurales o sustituyas un componente (p. ej. `cage` → `labwc`), actualiza esa documentación en el mismo bloque para que siga siendo la fuente fiable.
 - Conserva márgenes, tipografía y controles compartidos. Verifica foco y navegación con teclado, ratón y mando según el entorno.
 - Prueba cambios de interfaz en VNC `:2` y registra lo pendiente si no está disponible. Reserva la TV, la sesión física y los cambios de servicios para autorización específica. Conserva configuración y una vía de reversión.
 - Haz commits, push, tags y releases solo con autorización. Al publicar, actualiza versión, changelog, ambos README y documentación de instalación afectada.
