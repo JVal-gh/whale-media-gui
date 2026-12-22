@@ -310,6 +310,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertTrue(session_script.is_file())
             self.assertTrue((config_dir / "rc.xml").is_file())
             script_text = session_script.read_text(encoding="utf-8")
+            self.assertIn("dbus-run-session -- env -u LD_LIBRARY_PATH flatpak run", script_text)
             self.assertIn("com.moonlight_stream.Moonlight", script_text)
             self.assertIn("/usr/bin/labwc --exit", script_text)
         self.assertNotIn(CONTROLLER_POLICY_ENV, env)
@@ -506,6 +507,27 @@ class SupervisorTests(unittest.TestCase):
             session_sh = (Path(directory) / "labwc" / "session.sh").read_text(encoding="utf-8")
             self.assertIn("GDK_BACKEND=wayland", session_sh)
             self.assertIn("trap cleanup INT TERM EXIT", session_sh)
+            self.assertNotIn("--scale", session_sh)
+
+    def test_wpe_kiosk_launch_scales_bar_and_labwc_menus(self):
+        from media_center.services.kiosk import wpe_kiosk_launch
+        from media_center.ui import kiosk_bar
+
+        self.assertEqual(kiosk_bar.scale_for_height(1080), 1.0)
+        self.assertEqual(kiosk_bar.scale_for_height(2160), 2.0)
+        self.assertEqual(kiosk_bar.scale_for_height(480), 0.75)
+        self.assertEqual(kiosk_bar.scale_for_height(0), 1.0)
+        css = kiosk_bar._build_css("#88a9ff", 2.0).decode()
+        self.assertIn("font-size: 26px", css)
+        self.assertIn("padding: 8px 28px", css)
+        with tempfile.TemporaryDirectory() as directory:
+            wpe_kiosk_launch(
+                "http://media-srv:8096", profile_root=Path(directory), base_env={"PATH": "/usr/bin"}, scale=2.0,
+            )
+            session_sh = (Path(directory) / "labwc" / "session.sh").read_text(encoding="utf-8")
+            rc = (Path(directory) / "labwc" / "rc.xml").read_text(encoding="utf-8")
+            self.assertIn("--scale 2", session_sh)
+            self.assertIn('<font place="MenuItem" name="DejaVu Sans" size="20" />', rc)
 
 
 if __name__ == "__main__":

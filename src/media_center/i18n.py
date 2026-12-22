@@ -56,6 +56,7 @@ Películas y series|Movies and series
 Bluetooth|Bluetooth
 Mando y dispositivos|Controller and devices
 Volver a iniciar el equipo|Restart the computer
+Reiniciar el equipo|Restart the computer
 Apagar el equipo|Shut down the computer
 Cerrar|Close
 Cancelar|Cancel

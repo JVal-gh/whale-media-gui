@@ -10,7 +10,7 @@ cd "$HOME/.local/share/whale-media-gui/current" || {
     sudo -n /usr/bin/systemctl --no-ask-password start lightdm.service
     exit 1
 }
-export PYTHONPATH="$PWD/src" QT_QPA_EGLFS_INTEGRATION=eglfs_kms
+export PYTHONPATH="$PWD/src" QT_QPA_EGLFS_INTEGRATION=eglfs_kms QT_QPA_EGLFS_HIDECURSOR=1
 # Qt's evdev discovery supports multiple standard keyboards and mice.
 export QT_QPA_EGLFS_NO_LIBINPUT=1
 args=(--platform eglfs --prepare-tty3 --xfce-on-demand --fallback-x11 --config "$HOME/.config/media-center-ui/defaults.toml")

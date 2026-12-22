@@ -45,12 +45,16 @@ def main() -> int:
 
     if args.platform:
         os.environ["QT_QPA_PLATFORM"] = args.platform
+    if os.environ.get("QT_QPA_PLATFORM", "").partition(":")[0] == "eglfs":
+        os.environ.setdefault("QT_QPA_EGLFS_HIDECURSOR", "1")
     with graphics_startup() as renderer:
         app, window = create_window(args.config, renderer)
     return app.exec()
 
 
 def create_window(config, renderer):
+    if os.environ.get("QT_QPA_PLATFORM", "").partition(":")[0] == "eglfs":
+        os.environ.setdefault("QT_QPA_EGLFS_HIDECURSOR", "1")
     app = QApplication([sys.argv[0]])
     app.setProperty("renderer", renderer)
     app.setApplicationName("Media Center UI")
