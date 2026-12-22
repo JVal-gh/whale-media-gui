@@ -6,6 +6,8 @@
 
 [Version 0.0.11](CHANGELOG.md#v0011) adds [native EGLFS login](docs/NATIVE_LOGIN.md) on tty3 with optional automatic login and a return path to LightDM. The previous main branch remains available as `legacy`.
 
+The experimental branch is the 0.0.11 base for testing native EGLFS login, optional autologin, on-demand XFCE and X11 recovery. For the newer stability work, use [`refactor/stability`](https://github.com/JVal-gh/whale-media-gui/tree/refactor/stability). That branch includes the 0.0.11.1 prerelease and follow-up changes for supervisor recovery, controller ownership, exclusive native output and faster controller discovery. Its [supervisor guide](https://github.com/JVal-gh/whale-media-gui/blob/refactor/stability/docs/SUPERVISOR.md) documents those changes and their validation.
+
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
 Created by [JVal-gh](https://github.com/JVal-gh), with development assistance from Codex.
