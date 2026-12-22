@@ -361,7 +361,9 @@ def moonlight_labwc_launch(config_dir: Path) -> tuple[list[str], dict[str, str]]
 
     labwc_bin = shutil.which("labwc") or "labwc"
     moonlight_cmd = [
-        "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
+        # Start the session bus after labwc has exported its Wayland display.
+        # Portal backends activated on this bus inherit that same display.
+        "dbus-run-session", "--", "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
         "--nosocket=x11", "--nosocket=fallback-x11", "--env=QT_QPA_PLATFORM=wayland",
         MOONLIGHT_COMMAND[-1],
     ]

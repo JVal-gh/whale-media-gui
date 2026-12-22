@@ -54,6 +54,15 @@ _LABWC_RC_XML = """<?xml version="1.0"?>
 """
 
 
+def _labwc_rc_xml(scale: float = 1.0) -> str:
+    size = max(8, round(10 * max(0.75, min(2.0, scale))))
+    fonts = "".join(
+        f'    <font place="{place}" name="DejaVu Sans" size="{size}" />\n'
+        for place in ("ActiveWindow", "InactiveWindow", "MenuItem", "MenuHeader", "OnScreenDisplay")
+    )
+    return _LABWC_RC_XML.replace("  </theme>\n", fonts + "  </theme>\n")
+
+
 def is_valid_http_url(value: object) -> bool:
     if not isinstance(value, str):
         return False
@@ -123,9 +132,10 @@ def _write_labwc_session(
     labwc_bin: str,
     title: str,
     accent: str,
+    scale: float | None = None,
 ) -> Path:
     rc_path = labwc_dir / "rc.xml"
-    rc_path.write_text(_LABWC_RC_XML, encoding="utf-8")
+    rc_path.write_text(_labwc_rc_xml(scale or 1.0), encoding="utf-8")
 
     src_root = str(Path(__file__).resolve().parents[2])
     bar_cmd = [
@@ -139,6 +149,7 @@ def _write_labwc_session(
         title or "Web",
         "--accent",
         accent or "#88a9ff",
+        *(["--scale", f"{scale:g}"] if scale else []),
         "--exit-cmd",
         f"{labwc_bin} --exit",
     ]
@@ -178,6 +189,7 @@ def wpe_kiosk_launch(
     profile_root: Path | None = None,
     base_env: Mapping[str, str] | None = None,
     create_dirs: bool = True,
+    scale: float | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Build the WPE/Cog launch command under labwc (with Whale's Wayland bar and SQLite cookies)."""
     if not is_valid_http_url(url):
@@ -194,6 +206,7 @@ def wpe_kiosk_launch(
         "--enable-media-capabilities=true",
         "--webprocess-failure=exit",
         f"--cookie-jar=sqlite:{cookies_path}",
+        *([f"--scale={scale:g}"] if scale else []),
         url.strip(),
     ]
 
@@ -221,6 +234,7 @@ def wpe_kiosk_launch(
                 labwc_bin=labwc_bin,
                 title=title,
                 accent=accent,
+                scale=scale,
             )
         else:
             session_script = labwc_dir / "session.sh"
