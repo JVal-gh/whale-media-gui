@@ -69,7 +69,7 @@ class PrerenderParticles:
         self.previous = current
         return dirty
 
-    def paint(self, painter, region):
+    def paint(self, painter):
+        # QWidget already clips drawing to the dirty region.
         for rect, sprite in self.positions:
-            if region is None or region.intersects(rect):
-                painter.drawPixmap(rect.topLeft(), sprite)
+            painter.drawPixmap(rect.topLeft(), sprite)

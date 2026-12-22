@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-import getpass
 import json
 import os
 from pathlib import Path
 import shlex
 import tomllib
 import re
-import socket
-import subprocess
 import shutil
 import sys
 import time
@@ -43,6 +40,8 @@ from .responsive import scale_stylesheet
 from ..input.mapping import load_mapping
 from ..services.applications import ApplicationService
 from ..services.window_watch import WindowWatch
+from ..services.identity import network_identity, xbox_battery
+from ..services.query import BackgroundQuery
 from ..services.kiosk import close_process_windows
 from .tile_manager import TileManager
 from .card_icon import card_icon
@@ -492,7 +491,7 @@ class CarouselHomePage(QWidget):
     optionsRequested = Signal()
     logoutRequested = Signal()
 
-    def __init__(self):
+    def __init__(self, storage_status=None):
         super().__init__()
         self.setObjectName("root")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -563,54 +562,14 @@ class CarouselHomePage(QWidget):
         detail.addWidget(self.detail_text)
         layout.addLayout(detail)
 
-        self.scroll = CarouselScrollArea()
-        self.scroll.setObjectName("appRibbon")
-        self.scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.scroll.horizontalMove.connect(self.move_selection)
-        self.scroll.reorderRequested.connect(self.toggle_reorder)
-        self.scroll.dragFinished.connect(self.select_dragged_item)
-        self.scroll.tileClicked.connect(self.select_app)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setWidgetResizable(False)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setAutoFillBackground(False)
-        self.scroll.viewport().setObjectName("ribbonViewport")
-        self.scroll.viewport().setAutoFillBackground(False)
-        self.ribbon = QWidget()
-        self.ribbon.setObjectName("appRibbonContent")
-        self.scroll.watch_tile(self.ribbon)
-        self.ribbon.setAutoFillBackground(False)
-        self.ribbon_layout = QHBoxLayout(self.ribbon)
-        self.ribbon_layout.setSpacing(18)
-        self.ribbon_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        self.scroll = None
         self.tiles: list[QFrame] = []
-        self.tile_app_indices: list[int] = []
-        for app_index in self.ordered_indices:
-            icon, name, desc, _ = APP_ITEMS[app_index]
-            tile = CarouselTile(icon, name, desc)
-            tile.setProperty("appIndex", app_index)
-            self.scroll.watch_tile(tile)
-            self.tiles.append(tile)
-            self.tile_app_indices.append(app_index)
-            self.ribbon_layout.addWidget(tile, 0, Qt.AlignmentFlag.AlignBottom)
-        self.end_spacer = QWidget()
-        self.end_spacer.setFixedWidth(0)
-        self.ribbon_layout.addWidget(self.end_spacer)
-        self.scroll.setWidget(self.ribbon)
-        # setWidget() enables autofill on its child; disable it afterwards.
-        for layer in (self.scroll, self.scroll.viewport(), self.ribbon):
-            layer.setAutoFillBackground(False)
-            layer.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
-            layer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.scroll.setStyleSheet(
-            "QScrollArea#appRibbon, QWidget#ribbonViewport, QWidget#appRibbonContent "
-            "{ background: transparent; border: 0px; }")
-        layout.addWidget(self.scroll, 0, Qt.AlignmentFlag.AlignTop)
+        self.tile_app_indices = list(self.ordered_indices)
         self.quick_ribbon = None
         quick_setting = QSettings("MediaCenter", "MediaCenterUI").value("carousel/quick", False, type=bool)
         quick_default = quick_setting and QApplication.platformName() != "eglfs"
         if os.environ.get("WHALE_QUICK_CAROUSEL", "1" if quick_default else "0") == "1":
+            view = None
             try:
                 from PySide6.QtQuickWidgets import QQuickWidget
                 from PySide6.QtCore import QUrl
@@ -647,11 +606,14 @@ class CarouselHomePage(QWidget):
                 view.rootObject().activate.connect(lambda index: self.select_app(self.tile_app_indices[index]))
                 view.rootObject().move.connect(self.move_selection)
                 view.rootObject().reorder.connect(self.toggle_reorder)
-                self.quick_ribbon = view
                 layout.addWidget(view, 0, Qt.AlignmentFlag.AlignTop)
-                self.scroll.hide()
+                self.quick_ribbon = view
             except (ImportError, RuntimeError) as exc:
+                if view is not None:
+                    view.deleteLater()
                 print(f"Qt Quick carousel unavailable: {exc}", flush=True)
+        if self.quick_ribbon is None:
+            self._build_widget_ribbon(layout)
         layout.addStretch(1)
         self.hint = QLabel()
         self.hint.setObjectName("hint")
@@ -676,11 +638,55 @@ class CarouselHomePage(QWidget):
         identity.addLayout(controller_row)
         identity.addWidget(self.identity_title)
         identity.addWidget(self.identity_detail)
-        self.storage_status = StorageStatus()
+        self.storage_status = storage_status if storage_status is not None else StorageStatus()
         footer.addWidget(self.storage_status)
         footer.addSpacing(32)
         footer.addLayout(identity)
         layout.addLayout(footer)
+        self._update_selected()
+
+    def _build_widget_ribbon(self, layout):
+        self.scroll = CarouselScrollArea()
+        self.scroll.setObjectName("appRibbon")
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.scroll.horizontalMove.connect(self.move_selection)
+        self.scroll.reorderRequested.connect(self.toggle_reorder)
+        self.scroll.dragFinished.connect(self.select_dragged_item)
+        self.scroll.tileClicked.connect(self.select_app)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setAutoFillBackground(False)
+        self.scroll.viewport().setObjectName("ribbonViewport")
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.ribbon = QWidget()
+        self.ribbon.setObjectName("appRibbonContent")
+        self.scroll.watch_tile(self.ribbon)
+        self.ribbon.setAutoFillBackground(False)
+        self.ribbon_layout = QHBoxLayout(self.ribbon)
+        self.ribbon_layout.setSpacing(18)
+        self.ribbon_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        for app_index in self.ordered_indices:
+            icon, name, desc, _ = APP_ITEMS[app_index]
+            tile = CarouselTile(icon, name, desc)
+            tile.setProperty("appIndex", app_index)
+            self.scroll.watch_tile(tile)
+            self.tiles.append(tile)
+            self.ribbon_layout.addWidget(tile, 0, Qt.AlignmentFlag.AlignBottom)
+        self.end_spacer = QWidget()
+        self.end_spacer.setFixedWidth(0)
+        self.ribbon_layout.addWidget(self.end_spacer)
+        self.scroll.setWidget(self.ribbon)
+        # setWidget() enables autofill on its child; disable it afterwards.
+        for layer in (self.scroll, self.scroll.viewport(), self.ribbon):
+            layer.setAutoFillBackground(False)
+            layer.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+            layer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.scroll.setStyleSheet(
+            "QScrollArea#appRibbon, QWidget#ribbonViewport, QWidget#appRibbonContent "
+            "{ background: transparent; border: 0px; }")
+        layout.addWidget(self.scroll, 0, Qt.AlignmentFlag.AlignTop)
         self.animation = QPropertyAnimation(self.scroll.horizontalScrollBar(), b"value", self)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.size_animation = QVariantAnimation(self)
@@ -690,15 +696,15 @@ class CarouselHomePage(QWidget):
         self.scroll.dragStarted.connect(self.animation.stop)
         self.scroll.dragStarted.connect(self.size_animation.stop)
         self._size_animation_starts: list[tuple[int, int]] = []
-        self._update_selected()
 
     @staticmethod
     def _order_path() -> Path:
         return Path.home() / ".config" / "media-center-ui" / "carousel-order.json"
 
-    def _load_order(self) -> list[int]:
+    @classmethod
+    def _load_order(cls) -> list[int]:
         try:
-            data = json.loads(self._order_path().read_text(encoding="utf-8"))
+            data = json.loads(cls._order_path().read_text(encoding="utf-8"))
             names = data.get("order", [])
             lookup = {item[1]: i for i, item in enumerate(APP_ITEMS)}
             indices = list(dict.fromkeys(lookup[name] for name in names if name in lookup))
@@ -745,7 +751,7 @@ class CarouselHomePage(QWidget):
         if not amount:
             return
         target = self.selected + amount
-        if target < 0 or target >= len(self.tiles):
+        if target < 0 or target >= len(self.tile_app_indices):
             return
         if self.reordering:
             self._move_selected_tile(target)
@@ -764,16 +770,17 @@ class CarouselHomePage(QWidget):
         self._scroll_to_selected(True)
 
     def _move_selected_tile(self, target: int) -> None:
-        tile = self.tiles.pop(self.selected)
         app_index = self.tile_app_indices.pop(self.selected)
-        self.tiles.insert(target, tile)
         self.tile_app_indices.insert(target, app_index)
-        self.ribbon_layout.removeWidget(self.end_spacer)
-        for existing in self.tiles:
-            self.ribbon_layout.removeWidget(existing)
-        for position, existing in enumerate(self.tiles):
-            self.ribbon_layout.insertWidget(position, existing, 0, Qt.AlignmentFlag.AlignBottom)
-        self.ribbon_layout.addWidget(self.end_spacer)
+        if self.quick_ribbon is None:
+            tile = self.tiles.pop(self.selected)
+            self.tiles.insert(target, tile)
+            self.ribbon_layout.removeWidget(self.end_spacer)
+            for existing in self.tiles:
+                self.ribbon_layout.removeWidget(existing)
+            for position, existing in enumerate(self.tiles):
+                self.ribbon_layout.insertWidget(position, existing, 0, Qt.AlignmentFlag.AlignBottom)
+            self.ribbon_layout.addWidget(self.end_spacer)
         self.selected = target
 
     def _sync_quick_ribbon(self):
@@ -852,6 +859,10 @@ class CarouselHomePage(QWidget):
         margins = layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(layout_config.get("outer_spacing", 26)))
+        if self.quick_ribbon is not None:
+            self.quick_ribbon.setFixedHeight(px(330))
+            self._sync_quick_ribbon()
+            return
         self.ribbon_layout.setSpacing(px(18))
         side_margin = px(12)
         self.ribbon_layout.setContentsMargins(side_margin, side_margin, side_margin, side_margin)
@@ -859,10 +870,7 @@ class CarouselHomePage(QWidget):
         self._size_tiles()
         self._sync_ribbon_geometry()
         self.scroll.setFixedHeight(px(330))
-        if self.quick_ribbon is not None:
-            self.quick_ribbon.setFixedHeight(px(330))
-            self._sync_quick_ribbon()
-        QTimer.singleShot(0, lambda: self._scroll_to_selected(False))
+        QTimer.singleShot(0, self, lambda: self._scroll_to_selected(False))
 
     def selected_tile_size(self):
         if self.reordering:
@@ -1506,7 +1514,6 @@ class ThemeOptionsDialog(QDialog):
         settings.setValue("storage/path", item.text())
         settings.setValue("storage/visible", self.storage_visible.isChecked())
         self.parent().storage_status.refresh()
-        self.parent().carousel_page.storage_status.refresh()
         self.pages.setCurrentWidget(self.options_page)
 
     def _update_theme_description(self) -> None:
@@ -2290,6 +2297,15 @@ class MainWindow(QMainWindow):
         self.controller.keyboard_accept.connect(lambda: self.keyboard_controller_action(True))
         self.desktop_seen_external = False
         self.window_watch = None
+        self._network_query = BackgroundQuery(self)
+        self._network_query.ready.connect(self._set_identity)
+        self._battery_query = BackgroundQuery(self)
+        self._battery_query.ready.connect(self._set_battery)
+        self._window_query = BackgroundQuery(self)
+        self._window_query.ready.connect(self._window_checked)
+        self._kiosk_close = BackgroundQuery(self)
+        self._launching = False
+        self._external_process = None
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(150)
         self.watch_timer.timeout.connect(self._check_external_window)
@@ -2331,6 +2347,7 @@ class MainWindow(QMainWindow):
         self.identity_timer.setInterval(30000)
         self.identity_timer.timeout.connect(self.update_identity)
         self.identity_timer.start()
+        self._render_controller_identity()
         self.update_identity()
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self.update_clock)
@@ -2345,9 +2362,39 @@ class MainWindow(QMainWindow):
         surface_layout.setSpacing(0)
         surface_layout.addWidget(self.home_pages)
         self.setCentralWidget(self.background_surface)
+        self.storage_status = StorageStatus()
+        self._build_home()
+
+    def _build_home(self):
+        self._home_ready = False
+        self.classic_page = self.carousel_page = None
+        self.status = None
+        self.cards.clear()
+        if self.active_theme == "carousel":
+            page = self.carousel_page = CarouselHomePage(self.storage_status)
+            page.optionsRequested.connect(self.open_quick_menu)
+            page.logoutRequested.connect(self.logout_to_lightdm)
+            page.activateItem.connect(self.activate_card)
+            self.settings_button = page.settings
+            self.close_button = page.close_ui
+            self.logout_button = page.logout
+            self.header_caption = page.header_caption
+            self.clock = page.clock
+            self.identity_title = page.identity_title
+            self.identity_detail = page.identity_detail
+            self.controller_identity = page.controller_identity
+            self.battery_indicator = page.battery_indicator
+        else:
+            self.active_theme = "classic"
+            page = self.classic_page = self._build_classic()
+        self.home_pages.addWidget(page)
+        self.home_pages.setCurrentWidget(page)
+        self.update_clock()
+        self._home_ready = True
+
+    def _build_classic(self):
         root = QWidget()
         root.setObjectName("root")
-        self.classic_page = root
         outer = QVBoxLayout(root)
         self.outer_layout = outer
         outer.setContentsMargins(64, 44, 64, 34)
@@ -2457,22 +2504,13 @@ class MainWindow(QMainWindow):
         identity.addWidget(self.identity_title)
         identity.addWidget(self.identity_detail)
         bottom.addSpacing(24)
-        self.storage_status = StorageStatus()
         bottom.addWidget(self.storage_status)
         bottom.addSpacing(32)
         bottom.addLayout(identity)
         outer.addLayout(bottom)
-        self.home_pages.addWidget(root)
-
-        self.carousel_page = CarouselHomePage()
-        self.carousel_page.optionsRequested.connect(self.open_quick_menu)
-        self.carousel_page.logoutRequested.connect(self.logout_to_lightdm)
-        self.carousel_page.activateItem.connect(self.activate_card)
-        self.home_pages.addWidget(self.carousel_page)
-        self.home_pages.setCurrentWidget(self.carousel_page if self.active_theme == "carousel" else self.classic_page)
-        self.controller.unavailable.connect(self.status.setText)
-        self.controller.connected.connect(lambda name: self.status.setText(f"Mando conectado: {name}"))
-        self.update_clock()
+        if self.controller_connected:
+            self.status.setText(f"Mando conectado: {self.controller_name}")
+        return root
 
     def _apply_responsive_scale(self) -> None:
         viewport = self.centralWidget().size()
@@ -2488,27 +2526,32 @@ class MainWindow(QMainWindow):
         self._scale = scale
         self.desktop_hint.set_display_scale(scale)
 
+        self.setStyleSheet(scale_stylesheet(self._base_stylesheet, scale))
+        self.resync_panel.setStyleSheet(scale_stylesheet(self.resync_panel.base_stylesheet, scale))
+        self._scale_home(scale)
+        self._position_runtime_notice()
+
+    def _scale_home(self, scale: float) -> None:
         def px(value: float) -> int:
             return max(1, round(value * scale))
 
-        self.setStyleSheet(scale_stylesheet(self._base_stylesheet, scale))
-        self.resync_panel.setStyleSheet(scale_stylesheet(self.resync_panel.base_stylesheet, scale))
-        margins = self.layout_config.get("margins", {})
-        self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
-        self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
-        self.header_widget.setFixedHeight(px(max(174, self.layout_config.get("header_height", 114))))
-        self.top_layout.setSpacing(px(12))
-        self.heading_layout.setSpacing(px(5))
-        self.grid_layout.setHorizontalSpacing(px(18))
-        self.grid_layout.setVerticalSpacing(px(18))
-        for card in self.cards:
-            card.set_responsive_scale(scale)
-        self.settings_button.setFixedSize(px(60), px(54))
-        self.clock.setFixedHeight(px(54))
-        self.logout_button.setFixedSize(px(60), px(54))
-        self.close_button.setFixedSize(px(60), px(54))
-        self.carousel_page.set_scale(scale, self.layout_config)
-        self._position_runtime_notice()
+        if self.carousel_page is not None:
+            self.carousel_page.set_scale(scale, self.layout_config)
+        else:
+            margins = self.layout_config.get("margins", {})
+            self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
+            self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
+            self.header_widget.setFixedHeight(px(max(174, self.layout_config.get("header_height", 114))))
+            self.top_layout.setSpacing(px(12))
+            self.heading_layout.setSpacing(px(5))
+            self.grid_layout.setHorizontalSpacing(px(18))
+            self.grid_layout.setVerticalSpacing(px(18))
+            for card in self.cards:
+                card.set_responsive_scale(scale)
+            self.settings_button.setFixedSize(px(60), px(54))
+            self.clock.setFixedHeight(px(54))
+            self.logout_button.setFixedSize(px(60), px(54))
+            self.close_button.setFixedSize(px(60), px(54))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -2526,107 +2569,38 @@ class MainWindow(QMainWindow):
         weekdays = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
         months = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
         value = f"{now:%H:%M}   ·   {weekdays[now.weekday()]} {now.day:02d} {months[now.month - 1]}"
-        self.clock.setText(value)
-        if hasattr(self, "carousel_page"):
-            self.carousel_page.clock.setText(value)
+        if self.clock.text() != value:
+            self.clock.setText(value)
 
     def update_identity(self) -> None:
-        hostname_user = f"{socket.gethostname()} - {getpass.getuser()}"
-        adapter_detail = "Sin conexión de red"
-        try:
-            route = subprocess.run(
-                ["ip", "-o", "route", "get", "1.1.1.1"],
-                capture_output=True, text=True, timeout=1, check=False,
-            ).stdout.split()
-            adapter = route[route.index("dev") + 1]
-            address = route[route.index("src") + 1]
-            if adapter.startswith(("wl", "wlan")):
-                kind = "Wi-Fi"
-            elif adapter.startswith(("en", "eth")):
-                kind = "Ethernet"
-            else:
-                kind = "Red"
-            adapter_detail = f"{address}  ·  {kind} ({adapter})"
-        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-            pass
-        for title, detail in (
-            (self.identity_title, self.identity_detail),
-            (self.carousel_page.identity_title, self.carousel_page.identity_detail),
-        ):
-            title.setText(hostname_user)
-            detail.setText(adapter_detail)
+        self._network_query.request(network_identity)
         self.storage_status.refresh()
-        self.carousel_page.storage_status.refresh()
         if self.controller_connected:
-            self.controller_battery = self._read_xbox_battery()
-        self._render_controller_identity()
+            self._battery_query.request(xbox_battery)
 
-    def _read_xbox_battery(self) -> int | None:
-        try:
-            devices = subprocess.run(
-                ["bluetoothctl", "devices", "Connected"],
-                capture_output=True, text=True, timeout=2, check=False,
-            ).stdout.splitlines()
-            for line in devices:
-                parts = line.split(maxsplit=2)
-                if len(parts) < 3 or "xbox" not in parts[2].lower():
-                    continue
-                info = subprocess.run(
-                    ["bluetoothctl", "info", parts[1]],
-                    capture_output=True, text=True, timeout=2, check=False,
-                ).stdout
-                match = re.search(
-                    r"Battery Percentage:\s*(?:0x([0-9a-fA-F]+)\s*)?(?:\((\d{1,3})\))?",
-                    info,
-                )
-                if match and (match.group(2) or match.group(1)):
-                    value = int(match.group(2)) if match.group(2) else int(match.group(1), 16)
-                    return max(0, min(100, value))
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
+    def _set_identity(self, result) -> None:
+        self.identity_title.setText(result[0])
+        self.identity_detail.setText(result[1])
 
-        try:
-            devices = subprocess.run(
-                ["upower", "-e"], capture_output=True, text=True, timeout=2, check=False,
-            ).stdout.splitlines()
-            for device in devices:
-                details = subprocess.run(
-                    ["upower", "-i", device], capture_output=True, text=True, timeout=2, check=False,
-                ).stdout
-                if not re.search(r"xbox|controller|gamepad", details, re.IGNORECASE):
-                    continue
-                match = re.search(r"percentage:\s*(\d{1,3})%", details, re.IGNORECASE)
-                if match:
-                    return max(0, min(100, int(match.group(1))))
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
-
-        try:
-            for supply in Path("/sys/class/power_supply").glob("*"):
-                details = [supply.name]
-                for field in ("model_name", "name"):
-                    value = supply / field
-                    if value.exists():
-                        details.append(value.read_text(errors="ignore"))
-                identity = " ".join(details).lower()
-                if not any(term in identity for term in ("xbox", "controller", "gamepad", "045e")):
-                    continue
-                capacity = supply / "capacity"
-                if capacity.exists():
-                    return max(0, min(100, int(capacity.read_text().strip())))
-        except (OSError, ValueError):
-            pass
-        return None
+    def _set_battery(self, level) -> None:
+        if self.controller_connected:
+            self.controller_battery = level
+            self._render_controller_identity()
 
     def on_controller_connected(self, name: str) -> None:
+        if self.status is not None:
+            self.status.setText(f"Mando conectado: {name}")
         self.controller_connected = True
         self.controller_name = name
-        self.controller_battery = self._read_xbox_battery()
+        self.controller_battery = None
+        self._battery_query.request(xbox_battery, replace=True)
         self._render_controller_identity()
         if self.options_dialog is not None:
             self.options_dialog.controller_status.setText("Mando Xbox conectado; udev aplicado")
 
     def on_controller_unavailable(self, message: str) -> None:
+        if self.status is not None:
+            self.status.setText(message)
         self.controller_connected = False
         self.controller_name = ""
         self.controller_battery = None
@@ -2668,77 +2642,42 @@ class MainWindow(QMainWindow):
 
     def _render_controller_identity(self) -> None:
         label = "Mando Xbox conectado" if self.controller_connected else "Mando Xbox desconectado"
-        for page in (self, self.carousel_page):
-            item = page.controller_identity
+        item = self.controller_identity
+        if item.property("connected") != self.controller_connected:
             item.setText(label)
             item.setProperty("connected", self.controller_connected)
             item.style().unpolish(item)
             item.style().polish(item)
-            page.battery_indicator.set_level(self.controller_battery)
-            page.battery_indicator.setVisible(self.controller_connected)
+        self.battery_indicator.set_level(self.controller_battery)
+        self.battery_indicator.setVisible(self.controller_connected)
         if self.shortcut_menu is not None:
             self.shortcut_menu.battery.set_level(self.controller_battery if self.controller_connected else None)
 
     def _focus_card(self) -> None:
-        if hasattr(self, "carousel_page"):
-            classic = (self.settings_button, self.close_button, self.logout_button)
-            carousel = (self.carousel_page.settings, self.carousel_page.close_ui, self.carousel_page.logout)
-            classic_focus = self.active_theme == "classic" and self.focus_index >= len(self.cards)
-            carousel_focus = self.active_theme == "carousel" and (
-                self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused)
-            for buttons, focused in ((classic, classic_focus), (carousel, carousel_focus)):
-                hover = self._header_contains_cursor(buttons)
-                self._set_header_expanded(buttons, (focused and self._header_keyboard_active) or hover)
-                index = next((i for i, button in enumerate(buttons)
-                              if button.isVisible() and button.rect().contains(button.mapFromGlobal(QCursor.pos()))), None)
-                if focused and self._header_keyboard_active:
-                    index = (self.focus_index - len(self.cards) if buttons is classic else
-                             2 if self.carousel_logout_focused else 1 if self.carousel_close_focused else 0)
-                self._set_header_caption(buttons, index)
-        if self.active_theme == "carousel":
-            for card in self.cards:
-                card.set_focused(False)
-            self.carousel_page.settings.setProperty("focused", self.carousel_options_focused)
-            self.carousel_page.settings.style().unpolish(self.carousel_page.settings)
-            self.carousel_page.settings.style().polish(self.carousel_page.settings)
-            self.carousel_page.logout.setProperty("focused", self.carousel_logout_focused)
-            self.carousel_page.logout.style().unpolish(self.carousel_page.logout)
-            self.carousel_page.logout.style().polish(self.carousel_page.logout)
-            self.carousel_page.close_ui.setProperty("focused", self.carousel_close_focused)
-            self.carousel_page.close_ui.style().unpolish(self.carousel_page.close_ui)
-            self.carousel_page.close_ui.style().polish(self.carousel_page.close_ui)
-            if self.carousel_close_focused:
-                self.carousel_page.close_ui.setFocus(Qt.FocusReason.OtherFocusReason)
-            elif self.carousel_logout_focused:
-                self.carousel_page.logout.setFocus(Qt.FocusReason.OtherFocusReason)
-            elif self.carousel_options_focused:
-                self.carousel_page.settings.setFocus(Qt.FocusReason.OtherFocusReason)
-            else:
-                target = self.carousel_page
-                if self.carousel_page.scroll.isVisible():
-                    target = self.carousel_page.scroll
-                target.setFocus(Qt.FocusReason.OtherFocusReason)
-            return
-        for i, card in enumerate(self.cards):
-            card.set_focused(i == self.focus_index)
-        focused = self.focus_index == len(self.cards)
-        close_focused = self.focus_index == len(self.cards) + 1
-        logout_focused = self.focus_index == len(self.cards) + 2
-        self.close_button.setProperty("focused", close_focused)
-        self.close_button.style().unpolish(self.close_button)
-        self.close_button.style().polish(self.close_button)
-        if close_focused:
-            self.close_button.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.settings_button.setProperty("focused", focused)
-        self.settings_button.style().unpolish(self.settings_button)
-        self.settings_button.style().polish(self.settings_button)
-        if focused:
-            self.settings_button.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.logout_button.setProperty("focused", logout_focused)
-        self.logout_button.style().unpolish(self.logout_button)
-        self.logout_button.style().polish(self.logout_button)
-        if logout_focused:
-            self.logout_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        buttons = (self.settings_button, self.close_button, self.logout_button)
+        page = self.carousel_page
+        if page is not None:
+            flags = (self.carousel_options_focused, self.carousel_close_focused, self.carousel_logout_focused)
+            selected = next((i for i, flag in enumerate(flags) if flag), None)
+        else:
+            selected = self.focus_index - len(self.cards) if self.focus_index >= len(self.cards) else None
+            for i, card in enumerate(self.cards):
+                card.set_focused(i == self.focus_index)
+
+        keyboard = selected is not None and self._header_keyboard_active
+        self._set_header_expanded(buttons, keyboard or self._header_contains_cursor(buttons))
+        hovered = next((i for i, button in enumerate(buttons)
+                        if button.isVisible() and button.rect().contains(button.mapFromGlobal(QCursor.pos()))), None)
+        self._set_header_caption(buttons, selected if keyboard else hovered)
+        for i, button in enumerate(buttons):
+            if button.property("focused") != (i == selected):
+                button.setProperty("focused", i == selected)
+                button.style().unpolish(button)
+                button.style().polish(button)
+        if selected is not None:
+            buttons[selected].setFocus(Qt.FocusReason.OtherFocusReason)
+        elif page is not None:
+            (page.scroll or page).setFocus(Qt.FocusReason.OtherFocusReason)
 
     def move_focus(self, dx: int, dy: int) -> None:
         if self.resync_panel.isVisible():
@@ -2880,6 +2819,8 @@ class MainWindow(QMainWindow):
         self.carousel_page.toggle_reorder()
 
     def _activate_app(self, index: int) -> None:
+        if self._launch_busy():
+            return
         item = self.tile_catalog[index]
         kind, value = item["type"], item["value"]
         if self._request_session_handoff(item):
@@ -2894,7 +2835,11 @@ class MainWindow(QMainWindow):
             if value == "desktop":
                 self.enter_desktop()
         elif kind == "command":
-            argv = shlex.split(value)
+            try:
+                argv = shlex.split(value)
+            except ValueError as exc:
+                self.show_error(f"Comando no válido: {exc}")
+                return
             if item.get("kiosk", False):
                 self.launch_web_kiosk(argv)
             elif argv == self.config["apps"]["moonlight"]:
@@ -2973,7 +2918,7 @@ class MainWindow(QMainWindow):
             if item["id"] == tile_id:
                 self.focus_index = index
                 page = self.carousel_page
-                if index in page.tile_app_indices:
+                if page is not None and index in page.tile_app_indices:
                     page.selected = page.tile_app_indices.index(index)
                     page._update_selected()
                     if page.quick_ribbon is None:
@@ -2988,22 +2933,13 @@ class MainWindow(QMainWindow):
             self.show_error("El kiosco web necesita una URL en el comando del tile.")
             return
         profile = Path.home() / ".local/share/media-center-ui/firefox-kiosk"
-        profile.mkdir(parents=True, exist_ok=True)
+
         def launch():
-            self.cursor_visibility.set_hidden(False)
-            self.unsetCursor()
+            profile.mkdir(parents=True, exist_ok=True)
             browser = shutil.which("firefox") or "firefox-esr"
-            success = self.service.launch([browser, "--no-remote", "--profile", str(profile), "--kiosk", url])
-            if success:
-                self.kiosk_process = self.service.last_process
-                self.controller.enter_desktop()
-                self.desktop_seen_external = False
-                self._watch_external_window()
-                self.enable_return_hint()
-            else:
-                self.cursor_visibility.set_hidden(True)
-            return success
-        self.fade_then_launch(launch)
+            return self.service.launch([browser, "--no-remote", "--profile", str(profile), "--kiosk", url])
+
+        self.open_desktop_application(launch, background=True, kiosk=True)
 
     def _check_text_click(self, x, y):
         import sys
@@ -3096,19 +3032,28 @@ class MainWindow(QMainWindow):
         if not process or process.poll() is not None:
             self.return_from_desktop()
             return
+        if not self.watch_timer.isActive():
+            return
         self.watch_timer.stop()
+        self.window_watch = None
         self.desktop_hint.hide()
-        close_process_windows(process.pid)
+
+        def request_close():
+            return process.poll() is None and close_process_windows(process.pid)
+
+        self._kiosk_close.request(request_close, replace=True)
         attempts = 0
 
         def finish_close():
             nonlocal attempts
+            if process is not self.kiosk_process:
+                return
             if process.poll() is not None:
                 self.return_from_desktop()
                 return
             attempts += 1
             if attempts == 4:
-                close_process_windows(process.pid)
+                self._kiosk_close.request(request_close)
             if attempts >= 32:
                 print("Firefox no respondió al cierre normal del kiosco.", flush=True)
                 self.return_from_desktop()
@@ -3164,20 +3109,7 @@ class MainWindow(QMainWindow):
         self._focus_card()
 
     def launch_configured_tile(self, argv: list[str], background: bool) -> None:
-        self.cursor_visibility.set_hidden(False)
-        self.unsetCursor()
-        if not background:
-            self.open_desktop_application(lambda: self.service.launch(argv))
-            return
-        def launch():
-            success = self.service.launch(argv, wait=False)
-            if success:
-                self.controller.enter_desktop()
-                self.desktop_seen_external = False
-                self._watch_external_window()
-                self.enable_return_hint()
-            return success
-        self.fade_then_launch(launch)
+        self.open_desktop_application(lambda: self.service.launch(argv), background=background)
 
     def enter_desktop(self) -> None:
         self.cursor_visibility.set_hidden(False)
@@ -3270,23 +3202,23 @@ class MainWindow(QMainWindow):
         if (isinstance(watched, (QDialog, SystemSettings)) and self.isAncestorOf(watched)
                 and event.type() in (QEvent.Type.Show, QEvent.Type.Hide)):
             QTimer.singleShot(0, self._update_quick_ribbon_visibility)
-        if hasattr(self, "settings_button") and hasattr(self, "carousel_page"):
-            classic = (self.settings_button, self.close_button, self.logout_button)
-            carousel = (self.carousel_page.settings, self.carousel_page.close_ui, self.carousel_page.logout)
-            controls = (*classic, *carousel, self.carousel_page.scroll)
-            if watched in (*classic, *carousel):
+        if getattr(self, "_home_ready", False) and event.type() in (
+                QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.KeyPress):
+            buttons = (self.settings_button, self.close_button, self.logout_button)
+            page = self.carousel_page
+            ribbon = (page.scroll or page.quick_ribbon) if page is not None else None
+            controls = (*buttons, ribbon)
+            if watched in buttons:
                 if event.type() == QEvent.Type.Enter:
                     self._header_keyboard_active = False
-                    buttons = classic if watched in classic else carousel
                     self._set_header_expanded(buttons, True)
                     self._set_header_caption(buttons, buttons.index(watched))
                 elif event.type() == QEvent.Type.Leave:
-                    buttons = classic if watched in classic else carousel
                     QTimer.singleShot(120, lambda b=buttons: self._collapse_header_if_left(b))
-            elif watched is self.carousel_page.scroll and event.type() == QEvent.Type.Enter:
+            elif watched is ribbon and event.type() == QEvent.Type.Enter:
                 self._header_keyboard_active = False
                 self.carousel_options_focused = self.carousel_close_focused = self.carousel_logout_focused = False
-                self._set_header_expanded(carousel, False)
+                self._set_header_expanded(buttons, False)
             if watched in controls and event.type() == QEvent.Type.KeyPress:
                 directions = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
                               Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
@@ -3299,7 +3231,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(watched, event)
 
     def _update_quick_ribbon_visibility(self):
-        if not hasattr(self, "carousel_page"):
+        if getattr(self, "carousel_page", None) is None:
             return
         ribbon = self.carousel_page.quick_ribbon
         if ribbon is None:
@@ -3355,24 +3287,26 @@ class MainWindow(QMainWindow):
         animation.start()
 
     def _collapse_header_if_left(self, buttons):
+        if buttons[0] is not self.settings_button:
+            return
         if not self._header_contains_cursor(buttons) and not self._header_keyboard_active:
             self._set_header_caption(buttons, None)
             self._set_header_expanded(buttons, False)
-            if buttons[0] is self.carousel_page.settings and (
+            if self.carousel_page is not None and (
                     self.carousel_options_focused or self.carousel_close_focused or self.carousel_logout_focused):
                 self.carousel_options_focused = self.carousel_close_focused = self.carousel_logout_focused = False
                 self._focus_card()
-            elif buttons[0] is self.settings_button and self.focus_index >= len(self.cards):
+            elif self.classic_page is not None and self.focus_index >= len(self.cards):
                 self.focus_index = 0
                 self._focus_card()
             elif any(button.hasFocus() for button in buttons):
-                if buttons[0] is self.carousel_page.settings:
-                    self.carousel_page.scroll.setFocus(Qt.FocusReason.OtherFocusReason)
+                if self.carousel_page is not None:
+                    (self.carousel_page.scroll or self.carousel_page).setFocus(Qt.FocusReason.OtherFocusReason)
                 elif self.cards:
                     self.cards[self.focus_index].setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _set_header_caption(self, buttons, index):
-        label = self.header_caption if buttons[0] is self.settings_button else self.carousel_page.header_caption
+        label = self.header_caption
         texts = ("Opciones", "Cerrar Media Center", "Cerrar sesión")
         text = texts[index] if index is not None and 0 <= index < len(texts) else ""
         if label not in self._caption_animations:
@@ -3397,20 +3331,47 @@ class MainWindow(QMainWindow):
         animation.setEndValue(1.0 if text else 0.0)
         animation.start()
 
-    def open_desktop_application(self, launch) -> None:
-        self.cursor_visibility.set_hidden(False)
-        self.unsetCursor()
-        self.controller.release()
-        result = launch()
-        if result is False:
-            self.controller.acquire()
+    def _try_launch(self, launch) -> bool:
+        self._launching = True
+        self.service.last_process = None
+        try:
+            if launch() is not False:
+                return True
+        except Exception as exc:
+            self.show_error(f"No se pudo iniciar la aplicación: {exc}")
+        finally:
+            self._launching = False
+        self.return_from_desktop()
+        return False
+
+    def _launch_busy(self) -> bool:
+        return (self._launching or self._visuals_suspended or self.fade_callback is not None
+                or self.window_watch is not None or self.returning_to_menu)
+
+    def open_desktop_application(self, launch, *, background=False, kiosk=False) -> None:
+        if self._launch_busy():
             return
-        self.desktop_seen_external = False
-        self.controller.enter_desktop()
-        self._watch_external_window()
-        self.enable_return_hint()
-        self.suspend_visuals()
-        self.lower()
+
+        def start():
+            self.cursor_visibility.set_hidden(False)
+            self.unsetCursor()
+            if launch() is False:
+                return False
+            if kiosk:
+                self.kiosk_process = self.service.last_process
+            self.desktop_seen_external = False
+            self.controller.enter_desktop()
+            self._watch_external_window()
+            self.enable_return_hint()
+            return True
+
+        if background:
+            self.fade_then_launch(start)
+            return
+        self.controller.release()
+        if self._try_launch(start):
+            self.suspend_visuals()
+            self.lower()
 
     def suspend_visuals(self):
         """Stop hidden UI work while keeping input, process monitoring and hints alive."""
@@ -3471,6 +3432,7 @@ class MainWindow(QMainWindow):
 
     def _watch_external_window(self):
         self.window_watch = WindowWatch()
+        self._external_process = self.service.last_process
         self.watch_timer.start()
 
     def _check_external_window(self):
@@ -3483,7 +3445,23 @@ class MainWindow(QMainWindow):
                     QTimer.singleShot(600, lambda: self.show_error(
                         f"Firefox se cerró con el código {code}. Revisa el perfil del kiosco."))
                 return
-        if self.window_watch and self.window_watch.closed(int(self.winId())):
+        elif self._external_process is not None:
+            code = self._external_process.poll()
+            if code is not None:
+                self._external_process = None
+                # A successful launcher may delegate to an existing window.
+                if code:
+                    self.return_from_desktop()
+                    self.show_error(f"La aplicación terminó con código {code}.")
+                    return
+        watch = self.window_watch
+        if watch is not None:
+            own_id = int(self.winId())
+            self._window_query.request(lambda: (watch, watch.closed(own_id)))
+
+    def _window_checked(self, result):
+        watch, closed = result
+        if watch is self.window_watch and closed:
             self.return_from_desktop()
 
     def return_from_desktop(self) -> None:
@@ -3500,6 +3478,7 @@ class MainWindow(QMainWindow):
         self.setCursor(Qt.CursorShape.BlankCursor)
         self.watch_timer.stop()
         self.window_watch = None
+        self._external_process = None
         self.controller.leave_desktop()
         self.desktop_seen_external = False
         self.showFullScreen() if self.config["ui"].get("fullscreen", True) else self.show()
@@ -3518,6 +3497,8 @@ class MainWindow(QMainWindow):
             callback()
 
     def fade_then_launch(self, launch) -> None:
+        if self._launch_busy():
+            return
         self.controller.release()
         self.fade_surface.setGeometry(self.centralWidget().geometry())
         self.fade_effect.setOpacity(0)
@@ -3525,11 +3506,9 @@ class MainWindow(QMainWindow):
         self.fade_surface.raise_()
 
         def start():
-            if launch():
+            if self._try_launch(launch):
                 self.suspend_visuals()
                 self.lower()
-            else:
-                self.restore_from_fade()
 
         self.fade_callback = start
         self.fade_animation.setStartValue(0.0)
@@ -3548,19 +3527,17 @@ class MainWindow(QMainWindow):
         self.fade_animation.start()
 
     def start_moonlight(self, background: bool = True) -> None:
+        if self._launch_busy():
+            return
         self.cursor_visibility.set_hidden(True)
         self.unsetCursor()
         if background:
             self.fade_then_launch(self.service.open_moonlight)
             return
         self.controller.release()
-        if self.service.open_moonlight():
-            # Keep the Media Center surface mapped behind Moonlight so XFCE
-            # never becomes visible while the streaming window is switching.
+        if self._try_launch(self.service.open_moonlight):
             self.suspend_visuals()
-            self.lower() if background else self.hide()
-        else:
-            self.controller.acquire()
+            self.hide()
 
     def open_system_settings(self) -> None:
         if self.system_settings is None:
@@ -3648,7 +3625,7 @@ class MainWindow(QMainWindow):
             self.quick_menu.setActiveAction(actions[0])
         scale = self._scale or 1.0
         self.quick_menu.setStyleSheet(scale_stylesheet(self.quick_menu_base_style, scale, menu_text=True))
-        button = self.carousel_page.settings if self.active_theme == "carousel" else self.settings_button
+        button = self.settings_button
         self._quick_menu_button = button
         button.setStyleSheet("QToolButton#settingsButton { color: #ffffff; background: #55401b; "
                              "border: 3px solid #ffd36b; border-radius: 14px; }")
@@ -3732,7 +3709,7 @@ class MainWindow(QMainWindow):
     def open_tile_manager(self) -> None:
         if hasattr(self, "quick_menu"):
             self.quick_menu.close()
-        order = self.carousel_page.tile_app_indices
+        order = self.carousel_page.tile_app_indices if self.carousel_page else CarouselHomePage._load_order()
         items = [self.tile_catalog[i] for i in order if 0 <= i < len(self.tile_catalog)]
         items.extend(item for i, item in enumerate(self.tile_catalog) if i not in order)
         if self.tile_manager is None:
@@ -3752,7 +3729,7 @@ class MainWindow(QMainWindow):
         if self.tile_manager is not None:
             self.tile_catalog = self.tile_manager.items
             save_tile_catalog(self.tile_catalog)
-            path = self.carousel_page._order_path()
+            path = CarouselHomePage._order_path()
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"order": [item["name"] for item in self.tile_catalog]},
                                        ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -3788,13 +3765,35 @@ class MainWindow(QMainWindow):
         if theme_id not in ("classic", "carousel"):
             return
         QSettings("MediaCenter", "MediaCenterUI").setValue("theme", theme_id)
+        if theme_id == self.active_theme:
+            return
+        old = self.carousel_page or self.classic_page
+        if self.carousel_page is not None:
+            self.focus_index = old.tile_app_indices[old.selected]
+        elif self.focus_index >= len(self.cards):
+            self.focus_index = 0
+        identity = self.identity_title.text(), self.identity_detail.text()
+        self._home_ready = False
+        for animations in (self._header_animations, self._caption_animations):
+            for animation, *_ in animations.values():
+                animation.stop()
+                animation.deleteLater()
+            animations.clear()
+        self._header_keyboard_active = False
+        self.carousel_options_focused = self.carousel_close_focused = self.carousel_logout_focused = False
         self.active_theme = theme_id
-        self.carousel_options_focused = False
-        self.home_pages.setCurrentWidget(self.carousel_page if theme_id == "carousel" else self.classic_page)
-        if theme_id == "carousel":
-            self.carousel_page.scroll.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._build_home()
+        self.home_pages.removeWidget(old)
+        old.deleteLater()
+        self._set_identity(identity)
+        self._render_controller_identity()
+        if self.carousel_page is not None:
+            page = self.carousel_page
+            page.selected = page.tile_app_indices.index(self.focus_index)
+            page._update_selected()
+            self._update_quick_ribbon_visibility()
+        self._scale_home(self._scale or 1.0)
         self._focus_card()
-        self._scale_timer.start(0)
 
     def activate_card(self, index: int) -> None:
         if self.active_theme == "classic":
@@ -3929,6 +3928,8 @@ class MainWindow(QMainWindow):
             return
         if self.shortcut_menu is not None:
             self.shortcut_menu.close()
+        self.watch_timer.stop()
+        self.window_watch = None
         self.external_text.restore()
         self.desktop_hotkey.stop()
         self.desktop_hint.close()
@@ -3942,6 +3943,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(120, self._sync_controller_grab)
 
     def _sync_controller_grab(self) -> None:
+        if self._launching:
+            return
         from PySide6.QtWidgets import QApplication
         active = QApplication.activeWindow()
         popup = QApplication.activePopupWidget()

@@ -39,11 +39,14 @@ class ApplicationService(QObject):
             timer.setInterval(500)
 
             def poll() -> None:
-                if process.poll() is not None:
+                code = process.poll()
+                if code is not None:
                     timer.stop()
                     timer.deleteLater()
                     self._process = None
                     self.returned.emit()
+                    if code:
+                        self.failed.emit(f"Moonlight terminó con código {code}.")
 
             timer.timeout.connect(poll)
             timer.start()
