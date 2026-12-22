@@ -4,6 +4,7 @@ Desde la raíz en Debian, con las dependencias de [instalación](../dependencies
 
 ```bash
 PYTHONPATH=src python3 tools/test-controller-handoff.py
+PYTHONPATH=src python3 tools/test-tile-catalog.py
 bash tools/test-native-login.sh
 for mode in classic widget quick; do
     PYTHONPATH=src python3 tools/test-ui-stability.py "$mode" || break

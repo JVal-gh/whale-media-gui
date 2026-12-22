@@ -6,7 +6,8 @@ import tempfile
 import time
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QEventLoop, QSettings, QTimer
+from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 
@@ -16,7 +17,33 @@ def wait(ms):
     loop.exec()
 
 
-def check_window(window, ui):
+def check_handoff(window, status):
+    app = QApplication.instance()
+    close = window.close
+    events = []
+
+    def observe_close():
+        if app.platformName() == "xcb":
+            screenshot = window.screen().grabWindow(window.winId())
+            assert not screenshot.isNull()
+            image = screenshot.toImage().convertToFormat(QImage.Format.Format_RGB32)
+            black = QImage(image.size(), image.format())
+            black.fill(Qt.GlobalColor.black)
+            assert image == black, "Handoff closed before the window was fully black"
+        events.append("close")
+        return close()
+
+    app.setQuitOnLastWindowClosed(False)
+    with patch.object(window, "close", side_effect=observe_close), patch.object(app, "exit") as exit_app:
+        window._finish_session_handoff(status)
+        assert not events
+        window._finish_session_handoff(status)
+        wait(350)
+        assert events == ["close"]
+        exit_app.assert_called_once_with(status)
+
+
+def check_window(window, ui, status):
     window.setFixedSize(1920, 1080)
     window.showFullScreen()
     wait(550)
@@ -106,8 +133,7 @@ def check_window(window, ui):
             assert not window._launch_busy()
             assert window.service.last_process.poll() == 0
             assert not window.watch_timer.isActive()
-    window._close_confirmed = True
-    window.close()
+    check_handoff(window, status)
 
 
 def main():
@@ -119,6 +145,7 @@ def main():
         os.environ.update(HOME=home, XDG_CONFIG_HOME=str(Path(home) / ".config"))
         from media_center.ui import main_window as ui
         from media_center.config import load_config
+        from media_center.handoff import HANDOFF_EXIT_STATUS, RESTART_EXIT_STATUS, RETURN_FROM_FAILSAFE_STATUS
 
         app = QApplication([])
         app.setStyle("Fusion")
@@ -126,7 +153,9 @@ def main():
         os.environ["WHALE_QUICK_CAROUSEL"] = "1" if mode == "quick" else "0"
         QSettings("MediaCenter", "MediaCenterUI").setValue("theme", "classic" if mode == "classic" else "carousel")
         with patch.object(ui.Controller, "acquire", return_value=False), patch.object(ui.Controller, "poll"):
-            check_window(ui.MainWindow(load_config(None)), ui)
+            status = {"classic": HANDOFF_EXIT_STATUS, "widget": RETURN_FROM_FAILSAFE_STATUS,
+                      "quick": RESTART_EXIT_STATUS}[mode]
+            check_window(ui.MainWindow(load_config(None)), ui, status)
         print(mode, "OK")
 
 

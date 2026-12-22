@@ -1,5 +1,25 @@
 # Changelog / Historial
 
+## v0.0.11.3
+
+### English
+
+- Validate the tile catalog on load and keep intact entries when some records are malformed. Preserve the original file on partial recovery or an unsupported schema.
+- Save carousel order by stable tile ID. Detect editor and carousel write conflicts so stale drafts cannot silently overwrite newer data.
+- Preserve the selected tile by ID across session handoffs and interface restarts. Reject invalid commands in the tile editor with the draft and focus intact.
+- Fade to black before supervised shutdown, restart or return from X11 fallback. The supervisor still waits for the previous process to exit before opening the next session.
+
+Validated in isolated tests with temporary profiles and VNC. Physical validation remains pending for the last EGLFS frame on the TV, DRM and tty3 transitions, real LightDM recovery, and Xbox controller capture and reconnection across XFCE and Moonlight/Cage handoffs. The controller scan benchmark with an accessible Xbox is also pending.
+
+### Español
+
+- Valida el catálogo al cargar y conserva las entradas correctas cuando otras son inválidas. Preserva el archivo original tras una recuperación parcial o ante un esquema incompatible.
+- Guarda el orden del carrusel por ID estable y detecta conflictos de escritura para evitar que un borrador antiguo sobrescriba cambios de otra sesión.
+- Restaura la selección por ID tras un traspaso o reinicio de la interfaz. Rechaza comandos inválidos en el editor conservando el borrador y el foco.
+- Funde a negro antes de cerrar para una transición supervisada, reiniciar la interfaz o volver desde X11-Fallback. El supervisor espera la salida del proceso anterior antes de abrir la siguiente sesión.
+
+Validado en pruebas aisladas con perfiles temporales y VNC. Quedan pendientes el último fotograma de EGLFS en la TV, las transiciones DRM y tty3, la recuperación con LightDM real y la captura y reconexión del mando Xbox al pasar entre Whale, XFCE y Moonlight/Cage. También falta repetir la medición del escaneo con un Xbox accesible.
+
 ## v0.0.11.2
 
 ### English

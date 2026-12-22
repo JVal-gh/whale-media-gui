@@ -18,7 +18,7 @@ import tempfile
 
 from .handoff import (
     ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
-    PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
+    PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
 from .session_processes import SessionCleanupFailed, session_descendants
@@ -188,11 +188,20 @@ def supervise_whale(command, label, *, env=None, **options) -> int:
     child_env = dict(os.environ if env is None else env)
     child_env[SUPERVISED_ENV] = "1"
     child_env[CONTROLLER_POLICY_ENV] = controller_policy(child_env)
-    while True:
-        result = supervise(command, label, env=child_env, **options)
-        if result != RESTART_EXIT_STATUS:
-            return result
-        LOG.info("Restarting %s after a settings change", label)
+    child_env.pop(RESTART_FOCUS_PATH_ENV, None)
+    try:
+        focus_directory = tempfile.TemporaryDirectory(prefix="whale-restart-")
+    except OSError as error:
+        LOG.warning("Could not prepare focus restoration after restart: %s", error)
+        focus_directory = nullcontext()
+    with focus_directory as directory:
+        if directory is not None:
+            child_env[RESTART_FOCUS_PATH_ENV] = str(Path(directory) / "focus.json")
+        while True:
+            result = supervise(command, label, env=child_env, **options)
+            if result != RESTART_EXIT_STATUS:
+                return result
+            LOG.info("Restarting %s after a settings change", label)
 
 
 def restore_lightdm() -> int:

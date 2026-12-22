@@ -19,7 +19,7 @@ Keep the checkout for rollback. Run these commands as the intended user.
 Choose one installation mode. Reboot manually after changing modes. To update
 a managed installation, use the plain installer in XFCE. To change login mode,
 restore X11 first and reboot. The installer refuses conflicting system files.
-Existing manual prototypes need their original rollback procedure.
+Existing manual prototypes need their original rollback procedure. When reverting an update that uses tile IDs for carousel order, keep the backup of tiles.json and carousel-order.json together with the previous code and launcher.
 
 The getty override selects tty3. The profile hook runs the supervisor from
 `~/.local/share/whale-media-gui/current` only for the configured local user.
@@ -60,7 +60,7 @@ para evitar una segunda instancia al abrir el escritorio. Conserva el repositori
 Elige un modo y reinicia manualmente tras cambiarlo. Actualiza con el instalador
 sin opciones desde XFCE. Para cambiar el tipo de inicio de sesión, restaura X11
 y reinicia primero. El instalador conserva archivos previos y rechaza conflictos.
-Las pruebas manuales anteriores requieren su propio procedimiento de reversión.
+Las pruebas manuales anteriores requieren su propio procedimiento de reversión. Para revertir una actualización que guarde el orden por ID, conserva juntas las copias de tiles.json y carousel-order.json y la versión anterior del código y del lanzador.
 
 El servicio de consola selecciona tty3. El perfil ejecuta el supervisor desde
 `~/.local/share/whale-media-gui/current` solo para el usuario local configurado.

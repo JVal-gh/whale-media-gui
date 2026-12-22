@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ..input.controller import Controller
 from ..handoff import (
-    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV,
     RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
@@ -57,7 +57,7 @@ from .bluetooth_dialog import BluetoothDialog
 from .text_keyboard import KeyboardOverlay
 from .shortcut_menu import ShortcutMenu, ExternalTextSender
 from .return_hint import ReturnHint
-from .transitions import fade_in_widget, enable_page_fades
+from .transitions import FadeCurtain, fade_in_widget, enable_page_fades
 
 
 class HeaderToolButton(QToolButton):
@@ -1530,7 +1530,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.11.2", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.11.3", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -2402,7 +2402,9 @@ class MainWindow(QMainWindow):
         self.config = config
         self.layout_config = load_layout_config()
         global APP_ITEMS
+        self.restart_focus_path = os.environ.pop(RESTART_FOCUS_PATH_ENV, None)
         self.tile_catalog = load_tile_catalog(config)
+        self.last_classic_tile_id = self.tile_catalog[0]["id"]
         APP_ITEMS = tuple((t["icon"], t["name"], t["description"], t["value"] == "moonlight") for t in self.tile_catalog)
         self.setWindowTitle("Media Center")
         self.setMinimumSize(800, 600)
@@ -2451,6 +2453,7 @@ class MainWindow(QMainWindow):
         self._kiosk_close = BackgroundQuery(self)
         self._launching = False
         self._handoff_pending = False
+        self._handoff_curtain = None
         self._external_process = None
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(150)
@@ -2814,6 +2817,8 @@ class MainWindow(QMainWindow):
             selected = next((i for i, flag in enumerate(flags) if flag), None)
         else:
             selected = self.focus_index - len(self.cards) if self.focus_index >= len(self.cards) else None
+            if selected is None:
+                self.last_classic_tile_id = self.tile_catalog[self.focus_index]["id"]
             for i, card in enumerate(self.cards):
                 card.set_focused(i == self.focus_index)
 
@@ -3046,14 +3051,42 @@ class MainWindow(QMainWindow):
     def restart_interface(self) -> None:
         if self._handoff_pending:
             return
+        if self.restart_focus_path:
+            tile_id = self.last_classic_tile_id
+            page = self.carousel_page
+            if page is not None:
+                tile_id = self.tile_catalog[page.tile_app_indices[page.selected]]["id"]
+            try:
+                _save_json(Path(self.restart_focus_path), {"tile_id": tile_id})
+            except OSError as error:
+                logging.getLogger(__name__).warning("Could not save focus for restart: %s", error)
         self._handoff_pending = True
         self.controller.release()
         QTimer.singleShot(0, lambda: self._finish_session_handoff(RESTART_EXIT_STATUS))
 
     def _finish_session_handoff(self, status: int = HANDOFF_EXIT_STATUS) -> None:
-        self._close_confirmed = True
-        if self.close():
-            QApplication.instance().exit(status)
+        if self._handoff_curtain is not None:
+            return
+        if not self._handoff_pending:
+            self._handoff_pending = True
+            self.controller.release()
+
+        def close_window():
+            self._close_confirmed = True
+            if self.close():
+                QApplication.instance().exit(status)
+
+        handle = self.windowHandle()
+        if not self.isVisible() or handle is None or not handle.isExposed():
+            close_window()
+            return
+
+        page = self.carousel_page
+        if page is not None and page.quick_ribbon is not None:
+            page.quick_ribbon.setAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop, False)
+        self._handoff_curtain = FadeCurtain(self, closing=True)
+        self._handoff_curtain.finished.connect(close_window)
+        self._handoff_curtain.start()
 
     def restore_supervised_tile(self) -> None:
         tile_id = os.environ.get(RETURN_TILE_ENV)
@@ -3075,11 +3108,28 @@ class MainWindow(QMainWindow):
             options = self.options_dialog
             options.options_index = options.option_tiles.index(options.failsafe_option)
             options._focus_option()
+        if self.restart_focus_path:
+            path = Path(self.restart_focus_path)
+            try:
+                focus = json.loads(path.read_text(encoding="utf-8"))
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as error:
+                logging.getLogger(__name__).warning("Could not restore focus after restart: %s", error)
+            else:
+                if isinstance(focus, dict) and isinstance(focus.get("tile_id"), str):
+                    self._focus_tile_by_id(focus["tile_id"])
+                    return
+
         if not tile_id or not (os.environ.get(REQUEST_PATH_ENV) or recovering_x11):
             return
         if tile_id == VOLUME_OPTION_ID:
             self.focus_volume_option()
             return
+        self._focus_tile_by_id(tile_id)
+
+    def _focus_tile_by_id(self, tile_id: str) -> None:
         for index, item in enumerate(self.tile_catalog):
             if item["id"] == tile_id:
                 self.focus_index = index

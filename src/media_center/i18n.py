@@ -22,7 +22,7 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.11.2|Version: 0.0.11.2
+Versión: 0.0.11.3|Version: 0.0.11.3
 El mando está desactivado en esta sesión.|Controller capture is disabled in this session.
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
@@ -62,6 +62,8 @@ Cancelar|Cancel
 Aceptar|Accept
 Guardar|Save
 Guardar cambios|Save changes
+Comando inválido. Revisa las comillas y las barras invertidas.|Invalid command. Check the quotes and backslashes.
+Introduce un comando válido.|Enter a valid command.
 Actualizar dispositivos|Refresh devices
 Añadir|Add
 Editar|Edit

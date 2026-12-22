@@ -88,6 +88,8 @@ A separate NUC test used a child that ignored SIGTERM. The supervisor killed and
 
 ## Interface restart and external session cleanup
 
+During a supervised handoff or interface restart, a visible Whale window fades to black in 180 ms before the normal shutdown path. The supervisor waits for the process to exit before starting the next session. The last VNC frame and process order were checked in isolation. Visibility of the final EGLFS frame, DRM/TTY behavior and physical Xbox transfers still require testing.
+
 Accent, language and catalog changes close the current Whale window through its normal shutdown path. The launcher waits for it to exit before opening Whale again. In supervised recovery mode the new process starts with a fresh readiness handshake and heartbeat.
 
 For Cage and dedicated XFCE sessions, the supervisor also adopts and reaps descendants left behind by the session leader. It gives them time to exit on SIGTERM, then uses SIGKILL if needed. If cleanup cannot be confirmed, it ends the supervised run to avoid starting Whale over a session that may still hold the seat. Processes independently launched by a service manager are outside this process tree.

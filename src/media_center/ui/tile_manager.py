@@ -1,4 +1,5 @@
 from pathlib import Path
+import shlex
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -159,6 +160,10 @@ class TileManager(QDialog):
         layout.addWidget(self.browse)
         layout.addWidget(self.background)
         layout.addWidget(self.kiosk)
+        self.command_error = QLabel()
+        self.command_error.setWordWrap(True)
+        self.command_error.hide()
+        layout.addWidget(self.command_error)
         row = QHBoxLayout()
         layout.addLayout(row)
         save = self.button("Aceptar", self.save_edit)
@@ -190,6 +195,7 @@ class TileManager(QDialog):
         self.show_page(self.editor, self.editor_controls)
 
     def update_fields(self):
+        self.command_error.hide()
         for key, label in (("name","Nombre"), ("description","Descripción"),
                            ("icon","Icono"), ("value","Acción")):
             self.fields[key].setText(f"{label}  ·  {BRANDS.get(self.draft.get(key), self.draft.get(key, ''))}")
@@ -202,7 +208,24 @@ class TileManager(QDialog):
         self.update_fields()
 
     def save_edit(self):
-        if not self.draft.get("name", "").strip() or not self.draft.get("value", "").strip():
+        value = self.draft.get("value", "")
+        self.command_error.hide()
+        if self.draft.get("type") == "command" and not self.kiosk.isChecked():
+            try:
+                argv = shlex.split(value)
+            except ValueError:
+                message = "Comando inválido. Revisa las comillas y las barras invertidas."
+            else:
+                message = ""
+                if not argv or not argv[0] or "\0" in value:
+                    message = "Introduce un comando válido."
+            if message:
+                self.command_error.setText(message)
+                self.command_error.show()
+                self.index = self.controls.index(self.fields["value"])
+                self.mark()
+                return
+        if not self.draft.get("name", "").strip() or not value.strip():
             return
         self.draft["background"] = self.background.isChecked()
         self.draft["kiosk"] = self.kiosk.isChecked()
