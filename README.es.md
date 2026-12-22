@@ -8,6 +8,8 @@ La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs
 
 La [versión 0.0.11.1](CHANGELOG.md#v00111) mejora la captura del mando y la recuperación entre [sesiones supervisadas](docs/SUPERVISOR.md).
 
+La rama `refactor/stability` añade el bloqueo exclusivo de la salida física EGLFS, la recuperación tras el arranque, la limpieza de procesos descendientes de XFCE y Cage y una política de captura del mando por sesión. El escaneo usa sysfs para descartar otros dispositivos. En el NUC, sin un mando Xbox accesible, el percentil 95 bajó de 52,052 ms a 1,686 ms. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para ver las condiciones de la prueba y la [guía de inicio nativo](docs/NATIVE_LOGIN.md) para configurar y recuperar el arranque.
+
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
 Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex en el desarrollo.

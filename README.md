@@ -8,6 +8,8 @@
 
 [Version 0.0.11.1](CHANGELOG.md#v00111) improves controller ownership and recovery across [supervised sessions](docs/SUPERVISOR.md).
 
+The current `refactor/stability` branch adds exclusive ownership of the physical EGLFS output, recovery after startup, cleanup of XFCE and Cage descendants, and controller capture policies for each session. Controller discovery skips unrelated devices through sysfs. In the NUC test without an accessible Xbox controller, the 95th-percentile scan time fell from 52.052 ms to 1.686 ms. See the [supervisor guide](docs/SUPERVISOR.md) for the test conditions and [native login guide](docs/NATIVE_LOGIN.md) for setup and recovery.
+
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
 Created by [JVal-gh](https://github.com/JVal-gh), with development assistance from Codex.
