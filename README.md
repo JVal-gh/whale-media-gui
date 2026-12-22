@@ -6,7 +6,7 @@
 
 [Version 0.0.11](CHANGELOG.md#v0011) adds [native EGLFS login](docs/NATIVE_LOGIN.md) on tty3 with optional automatic login and a return path to LightDM. The previous main branch remains available as `legacy`.
 
-[Version 0.0.11.1](CHANGELOG.md#v00111) improves controller ownership and recovery across [supervised sessions](docs/SUPERVISOR.md).
+[Prerelease 0.0.11.2](CHANGELOG.md#v00112) improves controller ownership, session recovery and scan performance.
 
 The current `refactor/stability` branch adds exclusive ownership of the physical EGLFS output, recovery after startup, cleanup of XFCE and Cage descendants, and controller capture policies for each session. Controller discovery skips unrelated devices through sysfs. In the NUC test without an accessible Xbox controller, the 95th-percentile scan time fell from 52.052 ms to 1.686 ms. See the [supervisor guide](docs/SUPERVISOR.md) for the test conditions and [native login guide](docs/NATIVE_LOGIN.md) for setup and recovery.
 

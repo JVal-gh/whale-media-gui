@@ -1,5 +1,25 @@
 # Changelog / Historial
 
+## v0.0.11.2
+
+### English
+
+- Recover from an unexpected EGLFS exit after startup or from 30 seconds without a Qt heartbeat. Restart Whale cleanly when the accent, language or tiles change.
+- Hold an exclusive lock on the physical output through Whale, XFCE and Cage handoffs. Reap descendants left behind by a dedicated session. VNC and nested tests can run independently.
+- Scope controller capture to the intended process so XFCE terminals and VNC tests do not acquire it by inheritance. Standalone X11 accepts an explicit capture policy.
+- Filter controller candidates through sysfs and prioritize the last verified device. In 300 NUC scans without an accessible Xbox controller, p95 fell from 52.052 ms to 1.686 ms.
+- Save the tile catalog atomically and preserve alpha during carousel color transitions.
+- Passed 24 automated checks, native-launcher tests with simulated services, and VNC tests for classic, widget and quick. Physical EGLFS and Xbox handoffs remain to be verified.
+
+### Español
+
+- Recupera EGLFS tras una salida inesperada o tras 30 segundos sin pulso de Qt. Reinicia Whale por la vía normal al cambiar el acento, el idioma o los tiles.
+- Reserva en exclusiva la salida física durante los traspasos entre Whale, XFCE y Cage. Limpia los procesos descendientes de las sesiones dedicadas. VNC y las pruebas anidadas pueden ejecutarse por separado.
+- Limita la captura del mando al proceso autorizado para que las terminales de XFCE y VNC no la hereden. El modo X11 independiente acepta una política explícita.
+- Filtra candidatos mediante sysfs y prioriza el último dispositivo verificado. En 300 escaneos en el NUC sin un Xbox accesible, el p95 bajó de 52,052 ms a 1,686 ms.
+- Guarda el catálogo de tiles de forma atómica y conserva el alfa durante las transiciones de color del carrusel.
+- Pasaron 24 pruebas automatizadas, las pruebas del lanzador con servicios simulados y classic, widget y quick en VNC. Quedan por verificar EGLFS y los traspasos con el mando Xbox físico.
+
 ## v0.0.11.1
 
 ### English
