@@ -1,5 +1,85 @@
 # Changelog / Historial
 
+## v0.0.13
+
+### English
+
+- Replace Cage with `labwc` 0.8.3 plus a minimal Wayland top bar (`kiosk_bar`) and `cog` for `--web-kiosk` sessions with persistent SQLite cookies. Isolate D-Bus/portal env vars so Jellyfin opens cleanly on TV.
+- Validate Moonlight over `labwc` (VA-API HEVC 10-bit) and clean Silent Handoff on `tty3` with XFCE (no console output or cursor).
+- Synchronize Qt before closing on supervised handoff so the final black curtain frame is exact (`test-ui-stability.py` 15/15 PASS across `classic`, `widget` and `quick`).
+- Create the About options subpage on first visit, lowering initial Options open time (`classic` 211→170 ms, `widget` 200→172 ms, `quick` 228→156 ms).
+- Freeze QML carousel strip motion while `suspend_visuals()` is active (`quick_carousel.qml`, `main_window.py`). Verified with `test-tile-catalog.py` 13/13, `test-ui-stability.py` 15/15 and 5 cycles on physical `eglfs`/`eglfs_kms`.
+- Add performance benchmarking scripts (`bench-0013*.py`) and the WPE/Cog audit module (`wpe_audit/`).
+
+Pending: remove ~25 s D-Bus `org.freedesktop.portal.FileChooser` timeout in Moonlight Flatpak, physical LightDM recovery, 4K60/input validation for WPE/Cog, and upcoming UI tasks (hide cursor in Whale, responsive WebKit/Cog and `kiosk_bar`, shutdown/reboot in gear menu, Xbox detection in `Ctrl+Alt+M`).
+
+### Español
+
+- Sustituye Cage por `labwc` 0.8.3 junto a una barra superior Wayland minimalista (`kiosk_bar`) y `cog` para sesiones `--web-kiosk` con cookies SQLite persistentes. Aísla variables de D-Bus/portal para que Jellyfin abra correctamente en la TV.
+- Valida Moonlight sobre `labwc` (VA-API HEVC 10-bit) y Silent Handoff limpio en `tty3` con XFCE (sin salida de consola ni cursor).
+- Sincroniza Qt antes de cerrar en los traspasos supervisados para garantizar un último fotograma negro exacto (`test-ui-stability.py` 15/15 PASS en `classic`, `widget` y `quick`).
+- Crea la subpágina «Acerca de» en la primera visita, reduciendo el tiempo de apertura inicial de Opciones (`classic` 211→170 ms, `widget` 200→172 ms, `quick` 228→156 ms).
+- Congela el movimiento de la cinta QML mientras `suspend_visuals()` está activo (`quick_carousel.qml`, `main_window.py`). Verificado con `test-tile-catalog.py` 13/13, `test-ui-stability.py` 15/15 y 5 ciclos en `eglfs`/`eglfs_kms` físico.
+- Añade los scripts de medición de rendimiento (`bench-0013*.py`) y el módulo de auditoría WPE/Cog (`wpe_audit/`).
+
+Pendiente: quitar el retardo de ~25 s por timeout D-Bus `org.freedesktop.portal.FileChooser` en Moonlight Flatpak, recuperación física de LightDM, validación 4K60/entrada de WPE/Cog y próximas tareas de interfaz (ocultar cursor en Whale, responsive de WebKit/Cog y `kiosk_bar`, apagar/reiniciar en el menú del engranaje y detección del mando Xbox en `Ctrl+Alt+M`).
+
+## v0.0.11.3
+
+### English
+
+- Validate the tile catalog on load and keep intact entries when some records are malformed. Preserve the original file on partial recovery or an unsupported schema.
+- Save carousel order by stable tile ID. Detect editor and carousel write conflicts so stale drafts cannot silently overwrite newer data.
+- Preserve the selected tile by ID across session handoffs and interface restarts. Reject invalid commands in the tile editor with the draft and focus intact.
+- Fade to black before supervised shutdown, restart or return from X11 fallback. The supervisor still waits for the previous process to exit before opening the next session.
+
+Validated in isolated tests with temporary profiles and VNC. Physical validation remains pending for the last EGLFS frame on the TV, DRM and tty3 transitions, real LightDM recovery, and Xbox controller capture and reconnection across XFCE and Moonlight/Cage handoffs. The controller scan benchmark with an accessible Xbox is also pending.
+
+### Español
+
+- Valida el catálogo al cargar y conserva las entradas correctas cuando otras son inválidas. Preserva el archivo original tras una recuperación parcial o ante un esquema incompatible.
+- Guarda el orden del carrusel por ID estable y detecta conflictos de escritura para evitar que un borrador antiguo sobrescriba cambios de otra sesión.
+- Restaura la selección por ID tras un traspaso o reinicio de la interfaz. Rechaza comandos inválidos en el editor conservando el borrador y el foco.
+- Funde a negro antes de cerrar para una transición supervisada, reiniciar la interfaz o volver desde X11-Fallback. El supervisor espera la salida del proceso anterior antes de abrir la siguiente sesión.
+
+Validado en pruebas aisladas con perfiles temporales y VNC. Quedan pendientes el último fotograma de EGLFS en la TV, las transiciones DRM y tty3, la recuperación con LightDM real y la captura y reconexión del mando Xbox al pasar entre Whale, XFCE y Moonlight/Cage. También falta repetir la medición del escaneo con un Xbox accesible.
+
+## v0.0.11.2
+
+### English
+
+- Recover from an unexpected EGLFS exit after startup or from 30 seconds without a Qt heartbeat. Restart Whale cleanly when the accent, language or tiles change.
+- Hold an exclusive lock on the physical output through Whale, XFCE and Cage handoffs. Reap descendants left behind by a dedicated session. VNC and nested tests can run independently.
+- Scope controller capture to the intended process so XFCE terminals and VNC tests do not acquire it by inheritance. Standalone X11 accepts an explicit capture policy.
+- Filter controller candidates through sysfs and prioritize the last verified device. In 300 NUC scans without an accessible Xbox controller, p95 fell from 52.052 ms to 1.686 ms.
+- Save the tile catalog atomically and preserve alpha during carousel color transitions.
+- Passed 24 automated checks, native-launcher tests with simulated services, and VNC tests for classic, widget and quick. Physical EGLFS and Xbox handoffs remain to be verified.
+
+### Español
+
+- Recupera EGLFS tras una salida inesperada o tras 30 segundos sin pulso de Qt. Reinicia Whale por la vía normal al cambiar el acento, el idioma o los tiles.
+- Reserva en exclusiva la salida física durante los traspasos entre Whale, XFCE y Cage. Limpia los procesos descendientes de las sesiones dedicadas. VNC y las pruebas anidadas pueden ejecutarse por separado.
+- Limita la captura del mando al proceso autorizado para que las terminales de XFCE y VNC no la hereden. El modo X11 independiente acepta una política explícita.
+- Filtra candidatos mediante sysfs y prioriza el último dispositivo verificado. En 300 escaneos en el NUC sin un Xbox accesible, el p95 bajó de 52,052 ms a 1,686 ms.
+- Guarda el catálogo de tiles de forma atómica y conserva el alfa durante las transiciones de color del carrusel.
+- Pasaron 24 pruebas automatizadas, las pruebas del lanzador con servicios simulados y classic, widget y quick en VNC. Quedan por verificar EGLFS y los traspasos con el mando Xbox físico.
+
+## v0.0.11.1
+
+### English
+
+- Close the controller descriptor on handoff, retry after disconnect or contention, and ignore controls held through the return.
+- Keep a single pending session handoff. Reopen Whale once when the request is missing or invalid.
+- Move slow queries off the UI thread, improve application recovery and menu construction, and reduce particle paint CPU time.
+- Verified controller regressions, nested XFCE, simulated Cage exits and all three menu variants in VNC. Physical controller handoffs remain pending.
+
+### Español
+
+- Cierra el descriptor del mando al cederlo, reintenta tras desconexión o contención e ignora los controles que siguen pulsados al regresar.
+- Mantiene una sola transición pendiente y vuelve a abrir Whale una vez si la solicitud falta o es inválida.
+- Separa las consultas lentas del hilo de interfaz, mejora la recuperación de aplicaciones y la construcción de menús, y reduce el coste de pintado de partículas.
+- Verificado en VNC con regresiones del mando, XFCE anidado, salidas simuladas de Cage y los tres modos de menú. Queda pendiente el traspaso con el mando físico.
+
 ## v0.0.11
 
 ### English

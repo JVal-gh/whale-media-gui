@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Standalone SSD monitor configuration editor."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
+from media_center.handoff import take_controller_permission
 from media_center.input.controller import Controller
 from media_center.ui.text_keyboard import TextKeyboard
 from media_center.ui.responsive import scale_stylesheet
@@ -90,7 +92,7 @@ class Configurator(QWidget):
                 self.mount.setText(data["mountpoint"])
             except (OSError, ValueError, KeyError):
                 pass
-        self.controller = Controller(self)
+        self.controller = Controller(self, capture_allowed=take_controller_permission(os.environ))
         self.controller.move.connect(self.move_focus)
         self.controller.activate.connect(self.activate_focused)
         self.controller.back.connect(self.go_back)

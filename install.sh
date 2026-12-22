@@ -66,7 +66,14 @@ fi
 systemctl --user show-environment >/dev/null || fail "No se puede acceder a systemd de usuario."
 command -v sudo >/dev/null || fail "Este usuario necesita sudo."
 if [[ $boot == eglfs ]]; then
-    [[ -c /dev/dri/card0 || -c /dev/dri/card1 ]] || fail "No se detecta un dispositivo DRM."
+    drm_found=no
+    for card in /dev/dri/card[0-9]*; do
+        if [[ -c $card && ${card##*/} =~ ^card[0-9]+$ ]]; then
+            drm_found=yes
+            break
+        fi
+    done
+    [[ $drm_found == yes ]] || fail "No se detecta un dispositivo DRM."
     systemctl is-active --quiet lightdm.service || fail "Se requiere LightDM activo."
     for entry in "${XDG_CONFIG_HOME:-$HOME/.config}"/autostart/*.desktop; do
         [[ -f $entry ]] || continue

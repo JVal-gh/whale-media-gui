@@ -2,6 +2,7 @@ import math
 import random
 import subprocess
 from pathlib import Path
+from ..services.query import BackgroundQuery
 from .accent import accent_color, accent_tint
 from PySide6.QtCore import Qt, QTimer, QElapsedTimer, QSettings, QRectF, QEvent, QPropertyAnimation, QEasingCurve, QVariantAnimation
 from PySide6.QtGui import QPainter, QColor, QImage, QPixmap
@@ -24,7 +25,7 @@ def particle_layer(surface):
         def paintGL(self):
             painter = QPainter(self)
             try:
-                surface.paint_background(painter, None)
+                surface.paint_background(painter)
             finally:
                 painter.end()
 
@@ -58,6 +59,8 @@ class BackgroundSurface(QWidget):
         self.system_timer.setInterval(10000)
         self.system_timer.timeout.connect(self.refresh_system)
         self.system_path = ""
+        self._wallpaper = BackgroundQuery(self)
+        self._wallpaper.ready.connect(self._apply_wallpaper)
         self.gl_layer = particle_layer(self)
         self.apply(self.mode, self.path)
 
@@ -151,6 +154,11 @@ class BackgroundSurface(QWidget):
         return super().eventFilter(watched, event)
 
     def refresh_system(self, force=False):
+        previous = None if force else self.system_path
+        self._wallpaper.request(lambda: BackgroundSurface._read_wallpaper(previous), replace=force)
+
+    @staticmethod
+    def _read_wallpaper(previous):
         try:
             result = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-lv"],
                                     capture_output=True, text=True, timeout=1, check=False)
@@ -164,9 +172,13 @@ class BackgroundSurface(QWidget):
             path = next((v for _, v in candidates if Path(v).is_file()), "")
         except (OSError, subprocess.SubprocessError):
             path = ""
-        if force or path != self.system_path:
-            self.system_path = path
-            self.image = QImage(path) if path else QImage()
+        if path != previous:
+            return path, QImage(path) if path else QImage()
+        return None
+
+    def _apply_wallpaper(self, result):
+        if self.mode == "system" and result is not None:
+            self.system_path, self.image = result
             self.cached = QImage()
             self.update()
 
@@ -203,11 +215,11 @@ class BackgroundSurface(QWidget):
             return
         p = QPainter(self)
         try:
-            self.paint_background(p, event.region())
+            self.paint_background(p)
         finally:
             p.end()
 
-    def paint_background(self, p, region):
+    def paint_background(self, p):
         p.fillRect(self.rect(), QColor("#05070b" if self.mode in ("particles", "particles_prerender") else "#0b0e14"))
         if self.mode in ("image", "system") and not self.image.isNull():
             if self.cached.isNull():
@@ -217,7 +229,7 @@ class BackgroundSurface(QWidget):
                 p.drawImage(self.rect(), self.cached)
                 p.fillRect(self.rect(), QColor(7, 10, 17, 175))
         elif self.mode == "particles_prerender":
-            self.prerender.paint(p, region)
+            self.prerender.paint(p)
         elif self.mode == "particles":
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             t = self.particle_elapsed() / 1000

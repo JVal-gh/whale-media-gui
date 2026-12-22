@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from .handoff import X11_FAILSAFE_ENV
+from .handoff import CONTROLLER_POLICY_ENV, X11_FAILSAFE_ENV, controller_policy
 from .volume_launch import VOLUME_ARGS, write_shortcut
 
 
@@ -64,6 +64,7 @@ class XfceSession:
 
             env = os.environ | {
                 "XAUTHORITY": str(client_auth),
+                CONTROLLER_POLICY_ENV: "disabled",
                 "XDG_SESSION_TYPE": "x11",
                 "XDG_CURRENT_DESKTOP": "XFCE",
                 "XDG_MENU_PREFIX": "xfce-",
@@ -91,15 +92,16 @@ class XfceSession:
                 write_shortcut(share / "applications", [sys.executable, *VOLUME_ARGS])
                 env["XDG_DATA_DIRS"] = f'{share}:{env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"}'
             status_path = session_dir / "status"
+            policy = "disabled" if self.nested else controller_policy(os.environ)
             if failsafe is not None:
                 env[X11_FAILSAFE_ENV] = "1"
-                client = ["--application", executables["xfwm4"], *failsafe]
+                client = ["--application", policy, executables["xfwm4"], *failsafe]
                 label = "Whale X11 failsafe"
             elif volumes:
-                client = ["--application", executables["xfwm4"], sys.executable, *VOLUME_ARGS, "--fullscreen"]
+                client = ["--application", policy, executables["xfwm4"], sys.executable, *VOLUME_ARGS, "--fullscreen"]
                 label = "Volume configurator"
             else:
-                client = ["--desktop", executables["xfce4-session"], executables["xfce4-session-logout"],
+                client = ["--desktop", policy, executables["xfce4-session"], executables["xfce4-session-logout"],
                           "nested" if self.nested else "native"]
                 label = "XFCE"
             command = [
@@ -116,12 +118,15 @@ class XfceSession:
             return int(status_path.read_text(encoding="ascii"))
 
 
-def run_desktop(xfce_session: str, logout: str, mode: str) -> int:
-    desktop = subprocess.Popen([xfce_session])
+def run_desktop(policy: str, xfce_session: str, logout: str, mode: str) -> int:
+    desktop = subprocess.Popen([xfce_session], env=os.environ | {CONTROLLER_POLICY_ENV: "disabled"})
     overlay = None
     try:
         try:
-            overlay = subprocess.Popen([sys.executable, "-m", "media_center.xfce_shortcuts", logout, mode])
+            overlay = subprocess.Popen(
+                [sys.executable, "-m", "media_center.xfce_shortcuts", logout, mode],
+                env=os.environ | {CONTROLLER_POLICY_ENV: policy},
+            )
         except OSError as error:
             print(f"Could not start the XFCE shortcut menu: {error}", file=sys.stderr)
         return desktop.wait()
@@ -135,10 +140,12 @@ def run_desktop(xfce_session: str, logout: str, mode: str) -> int:
                 overlay.wait()
 
 
-def run_application(window_manager: str, *command: str) -> int:
-    wm = subprocess.Popen([window_manager, "--compositor=off"])
+def run_application(policy: str, window_manager: str, *command: str) -> int:
+    wm = subprocess.Popen(
+        [window_manager, "--compositor=off"], env=os.environ | {CONTROLLER_POLICY_ENV: "disabled"},
+    )
     try:
-        return subprocess.run(command).returncode
+        return subprocess.run(command, env=os.environ | {CONTROLLER_POLICY_ENV: policy}).returncode
     finally:
         if wm.poll() is None:
             wm.terminate()

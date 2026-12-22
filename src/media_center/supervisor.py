@@ -1,30 +1,67 @@
 """Run one Whale instance in the current graphical session."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+import fcntl
 import json
 import logging
 import os
 from pathlib import Path
 import select
+import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 
 from .handoff import (
-    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
-    RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
+    PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
+    SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
+from .services.kiosk import extract_kiosk_url, wpe_kiosk_launch
+from .session_processes import SessionCleanupFailed, session_descendants
 from .xfce_session import XfceSession
 
 
 LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
+HEARTBEAT_TIMEOUT = 30
+PHYSICAL_LOCK_PATH = Path("/run/lock/whale-eglfs.lock")
+SUPERVISOR_LOG_MAX_BYTES = 2 * 1024 * 1024
 LIGHTDM_START_TIMEOUT = 20
+NATIVE_KEYBOARD_MODE = ("/usr/bin/sudo", "-n", "/usr/bin/kbd_mode", "-f", "-u", "-C", "/dev/tty3")
 LIGHTDM_STATUS = ("/usr/bin/systemctl", "is-active", "--quiet", "lightdm.service")
 LIGHTDM_START = ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "start", "lightdm.service")
+_NATIVE_TTY_PATH = "/dev/tty3"
+_ANSI_HIDE_AND_CLEAR = b"\x1b[?25l\x1b[40m\x1b[2J\x1b[H"
+_ANSI_RESTORE_CONSOLE = b"\x1b[0m\x1b[?25h"
+_MOONLIGHT_LABWC_RC_XML = """<?xml version="1.0"?>
+<labwc_config>
+  <core>
+    <decoration>client</decoration>
+  </core>
+  <theme>
+    <cornerRadius>0</cornerRadius>
+  </theme>
+  <windowRules>
+    <windowRule identifier="*">
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+  <keyboard>
+    <default />
+    <keybind key="A-F4">
+      <action name="Exit" />
+    </keybind>
+  </keyboard>
+</labwc_config>
+"""
+_CHILD_OUTPUT = None
+_SILENT_CONSOLE_ACTIVE = False
 
 
 class ShutdownRequested(Exception):
@@ -36,6 +73,112 @@ class StartupFailed(Exception):
     pass
 
 
+class PhysicalOutputBusy(Exception):
+    pass
+
+
+@contextmanager
+def physical_output_lock():
+    # Keep one host-wide inode for the native seat, including its X11 and Cage handoffs.
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        try:
+            fd = os.open(PHYSICAL_LOCK_PATH, flags)
+        except FileNotFoundError:
+            try:
+                fd = os.open(PHYSICAL_LOCK_PATH, flags | os.O_CREAT | os.O_EXCL, 0o644)
+            except FileExistsError:
+                fd = os.open(PHYSICAL_LOCK_PATH, flags)
+    except OSError as error:
+        raise PhysicalOutputBusy(f"Cannot open the physical output lock: {error}") from error
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PhysicalOutputBusy("The physical output lock is not a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise PhysicalOutputBusy("Another Whale supervisor owns the physical output") from error
+        except OSError as error:
+            raise PhysicalOutputBusy(f"Cannot lock the physical output: {error}") from error
+        yield
+    finally:
+        os.close(fd)
+
+
+def clear_native_console(tty_path: str = _NATIVE_TTY_PATH) -> None:
+    """Clear the native VT to black and hide the cursor."""
+    try:
+        with open(tty_path, "wb", buffering=0) as console:
+            console.write(_ANSI_HIDE_AND_CLEAR)
+    except OSError:
+        pass
+
+
+@contextmanager
+def silent_boot_console(tty_path: str = _NATIVE_TTY_PATH):
+    """Blank the native console while the supervisor owns the output."""
+    global _SILENT_CONSOLE_ACTIVE
+    with open(tty_path, "wb", buffering=0) as console:
+        previous = _SILENT_CONSOLE_ACTIVE
+        _SILENT_CONSOLE_ACTIVE = True
+        try:
+            console.write(_ANSI_HIDE_AND_CLEAR)
+            yield
+        finally:
+            _SILENT_CONSOLE_ACTIVE = previous
+            console.write(_ANSI_RESTORE_CONSOLE)
+
+
+def supervisor_log_path() -> Path:
+    return Path.home() / ".local" / "state" / "whale-media-gui" / "supervisor.log"
+
+
+@contextmanager
+def native_output_log(log_path: Path | None = None):
+    """Redirect supervisor logs and child stdout/stderr away from tty3."""
+    global _CHILD_OUTPUT
+    target = supervisor_log_path() if log_path is None else Path(log_path)
+    stream = None
+    file_handler = None
+    root_logger = logging.getLogger()
+    previous_handlers = list(root_logger.handlers)
+    previous_output = _CHILD_OUTPUT
+    try:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() and target.stat().st_size > SUPERVISOR_LOG_MAX_BYTES:
+                target.replace(target.with_suffix(".log.1"))
+            stream = open(target, "ab")
+        except OSError:
+            stream = open(os.devnull, "ab")
+        _CHILD_OUTPUT = stream
+        if stream.name != os.devnull:
+            file_handler = logging.FileHandler(target, encoding="utf-8")
+            file_handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+            root_logger.handlers = [file_handler]
+        else:
+            root_logger.handlers = [logging.NullHandler()]
+        yield target
+    finally:
+        _CHILD_OUTPUT = previous_output
+        root_logger.handlers = previous_handlers
+        if file_handler is not None:
+            file_handler.close()
+        if stream is not None:
+            stream.close()
+
+
+@contextmanager
+def native_keyboard_mode():
+    stdio = {"stdout": _CHILD_OUTPUT, "stderr": _CHILD_OUTPUT} if _CHILD_OUTPUT is not None else {}
+    subprocess.run(NATIVE_KEYBOARD_MODE, check=True, **stdio)
+    try:
+        yield
+    finally:
+        stdio = {"stdout": _CHILD_OUTPUT, "stderr": _CHILD_OUTPUT} if _CHILD_OUTPUT is not None else {}
+        subprocess.run(NATIVE_KEYBOARD_MODE, check=True, **stdio)
+
+
 @dataclass(frozen=True)
 class X11Recovery:
     command: list[str]
@@ -45,13 +188,14 @@ class X11Recovery:
 
 
 def spawn_child(command, env, watch_startup):
+    stdio = {"stdout": _CHILD_OUTPUT, "stderr": _CHILD_OUTPUT} if _CHILD_OUTPUT is not None else {}
     if not watch_startup:
-        return subprocess.Popen(command, env=env), None
+        return subprocess.Popen(command, env=env, **stdio), None
     read_fd, write_fd = os.pipe()
     try:
         child_env = dict(os.environ if env is None else env)
         child_env[READY_FD_ENV] = str(write_fd)
-        child = subprocess.Popen(command, env=child_env, pass_fds=(write_fd,))
+        child = subprocess.Popen(command, env=child_env, pass_fds=(write_fd,), **stdio)
     except BaseException:
         os.close(read_fd)
         raise
@@ -97,11 +241,23 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
                 stop_child(child, label)
                 raise StartupFailed(f"Process exited before showing a window (status {child.returncode})")
             LOG.info("%s displayed its window", label)
+            while True:
+                readable, _, _ = select.select([ready_fd], [], [], HEARTBEAT_TIMEOUT)
+                if not readable:
+                    LOG.error("%s stopped responding", label)
+                    stop_child(child, label)
+                    return 124
+                if not os.read(ready_fd, 4096):
+                    # Older clients close the pipe after reporting readiness.
+                    break
         result = child.wait()
     except ShutdownRequested as shutdown:
         for signum in watched:
             signal.signal(signum, signal.SIG_IGN)
         LOG.info("Stopping %s after %s", label, signal.Signals(shutdown.signum).name)
+        stop_child(child, label)
+        raise
+    except BaseException:
         stop_child(child, label)
         raise
     finally:
@@ -113,7 +269,7 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
     if result == 0:
         LOG.info("%s exited normally", label)
         return 0
-    if result == handoff_status:
+    if result == handoff_status or result == RESTART_EXIT_STATUS:
         LOG.info("%s requested a session handoff", label)
         return result
     if result < 0:
@@ -121,6 +277,28 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
         return 128 - result
     LOG.error("%s exited with status %s", label, result)
     return result
+
+
+def supervise_whale(command, label, *, env=None, **options) -> int:
+    child_env = dict(os.environ if env is None else env)
+    child_env[SUPERVISED_ENV] = "1"
+    child_env[CONTROLLER_POLICY_ENV] = controller_policy(child_env)
+    child_env.pop(RESTART_FOCUS_PATH_ENV, None)
+    try:
+        focus_directory = tempfile.TemporaryDirectory(prefix="whale-restart-")
+    except OSError as error:
+        LOG.warning("Could not prepare focus restoration after restart: %s", error)
+        focus_directory = nullcontext()
+    with focus_directory as directory:
+        if directory is not None:
+            child_env[RESTART_FOCUS_PATH_ENV] = str(Path(directory) / "focus.json")
+        while True:
+            if _SILENT_CONSOLE_ACTIVE:
+                clear_native_console()
+            result = supervise(command, label, env=child_env, **options)
+            if result != RESTART_EXIT_STATUS:
+                return result
+            LOG.info("Restarting %s after a settings change", label)
 
 
 def restore_lightdm() -> int:
@@ -144,13 +322,18 @@ def restore_lightdm() -> int:
 
 def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery: X11Recovery | None = None) -> int:
     if recovery is None:
-        return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
+        return supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
     for attempt in range(recovery.retries + 1):
         try:
-            return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
-                             startup_timeout=recovery.timeout)
+            result = supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
+                               startup_timeout=recovery.timeout)
         except StartupFailed as error:
             LOG.warning("EGLFS startup attempt %s/%s failed: %s", attempt + 1, recovery.retries + 1, error)
+            continue
+        if result == 0 or result == handoff_status:
+            return result
+        LOG.warning("EGLFS attempt %s/%s ended unexpectedly with status %s",
+                    attempt + 1, recovery.retries + 1, result)
 
     fallback_env = dict(os.environ if env is None else env)
     if not fallback_env.get("DISPLAY"):
@@ -162,56 +345,101 @@ def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery:
         fallback_env[X11_RECOVERY_ENV] = "1"
         LOG.warning("Recovering Whale on X11 display %s", fallback_env["DISPLAY"])
         try:
-            return supervise(recovery.command, "Whale on xcb", env=fallback_env, startup_timeout=recovery.timeout)
+            result = supervise_whale(recovery.command, "Whale on xcb", env=fallback_env, startup_timeout=recovery.timeout)
+            if result == 0 or not recovery.recover_lightdm:
+                return result
         except StartupFailed as error:
             LOG.error("X11 recovery failed: %s", error)
     return restore_lightdm() if recovery.recover_lightdm else 1
 
 
-def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
-    cage_command = [
-        "cage", "--", "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
+def moonlight_labwc_launch(config_dir: Path) -> tuple[list[str], dict[str, str]]:
+    """Build a standalone labwc session that runs Moonlight natively on Wayland."""
+    config_dir = Path(config_dir)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "rc.xml").write_text(_MOONLIGHT_LABWC_RC_XML, encoding="utf-8")
+
+    labwc_bin = shutil.which("labwc") or "labwc"
+    moonlight_cmd = [
+        "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
         "--nosocket=x11", "--nosocket=fallback-x11", "--env=QT_QPA_PLATFORM=wayland",
         MOONLIGHT_COMMAND[-1],
     ]
-    cage_env = os.environ.copy()
+    session_script = config_dir / "session.sh"
+    session_script.write_text(
+        "\n".join([
+            "#!/bin/sh",
+            shlex.join(moonlight_cmd),
+            "STATUS=$?",
+            f"{shlex.quote(labwc_bin)} --exit >/dev/null 2>&1 || true",
+            'exit "$STATUS"',
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    try:
+        session_script.chmod(0o755)
+    except OSError:
+        pass
+
+    labwc_command = [labwc_bin, "-C", str(config_dir), "-s", str(session_script)]
+    labwc_env = os.environ.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "QT_QPA_PLATFORM",
-                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
-        cage_env.pop(key, None)
-    cage_env.setdefault("LIBSEAT_BACKEND", "logind")
-    return cage_command, cage_env
+                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, CONTROLLER_POLICY_ENV,
+                REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
+        labwc_env.pop(key, None)
+    labwc_env.setdefault("LIBSEAT_BACKEND", "logind")
+    return labwc_command, labwc_env
+
+
+def supervise_session(command, label, **options) -> int:
+    with session_descendants(STOP_TIMEOUT):
+        return supervise(command, label, **options)
 
 
 def run_moonlight() -> int:
-    command, env = moonlight_cage_launch()
-    return supervise(command, "Moonlight on Cage", env=env)
+    with tempfile.TemporaryDirectory(prefix="whale-moonlight-labwc-") as directory:
+        command, env = moonlight_labwc_launch(Path(directory))
+        return supervise_session(command, "Moonlight on labwc", env=env)
 
 
-def run_action(actions, action: str) -> int:
+def run_web_kiosk(url: str, *, title: str = "Web", accent: str = "#88a9ff") -> int:
+    command, env = wpe_kiosk_launch(url, title=title, accent=accent, use_labwc=True, nested=False)
+    return supervise_session(command, "WPE/Cog on labwc", env=env)
+
+
+def run_action(actions, action: str, *, url: str | None = None, title: str = "Web", accent: str = "#88a9ff") -> int:
     try:
+        if action == "web":
+            return actions[action](url, title=title, accent=accent)
         return actions[action]()
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         LOG.error("Unable to start %s: %s", action, error)
         return 1
 
 
-def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None) -> int:
+def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None, *, env=None) -> int:
     with tempfile.TemporaryDirectory(prefix="whale-handoff-") as directory:
         request = Path(directory) / "session.json"
-        whale_env = os.environ | {REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)}
+        whale_env = dict(os.environ if env is None else env)
+        whale_env.update({REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)})
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
         returning_from_failsafe = False
+        invalid_handoff = False
         while True:
             if returning_from_failsafe:
                 try:
-                    result = supervise(
+                    result = supervise_whale(
                         whale_command, f"Whale on {platform}", env=whale_env,
                         handoff_status=HANDOFF_EXIT_STATUS,
                         startup_timeout=recovery.timeout if recovery else 15,
                     )
                 except StartupFailed as error:
-                    LOG.warning("Original mode could not display Whale: %s. Reopening X11-Fallback", error)
+                    LOG.warning("Original mode could not display Whale: %s", error)
+                    result = 1
+                if result not in (0, HANDOFF_EXIT_STATUS):
+                    LOG.warning("Original mode failed. Reopening X11-Fallback")
                     result = run_action(actions, "failsafe")
                     if result == RETURN_FROM_FAILSAFE_STATUS:
                         continue
@@ -223,7 +451,7 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
                 result = launch_eglfs(whale_command, env=whale_env, handoff_status=HANDOFF_EXIT_STATUS,
                                       recovery=recovery)
             else:
-                result = supervise(whale_command, "Whale on xcb", env=whale_env,
+                result = supervise_whale(whale_command, "Whale on xcb", env=whale_env,
                                    handoff_status=HANDOFF_EXIT_STATUS)
             if result != HANDOFF_EXIT_STATUS:
                 return result
@@ -237,10 +465,31 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
                     raise ValueError("Unavailable action")
                 if not isinstance(tile_id, str) or not tile_id:
                     raise ValueError("Missing tile ID")
+                url = None
+                title = "Web"
+                accent = "#88a9ff"
+                if action == "web":
+                    url = extract_kiosk_url(payload.get("url"))
+                    if not url:
+                        raise ValueError("Missing or invalid web kiosk URL")
+                    if isinstance(payload.get("title"), str) and payload["title"].strip():
+                        title = payload["title"].strip()
+                    if isinstance(payload.get("accent"), str) and payload["accent"].strip():
+                        accent = payload["accent"].strip()
             except (OSError, ValueError) as error:
                 LOG.error("Invalid session handoff: %s", error)
-                return 1
-            result = run_action(actions, action)
+                if invalid_handoff:
+                    return 1
+                invalid_handoff = True
+                whale_env.pop(RETURN_TILE_ENV, None)
+                whale_env[RETURN_ERROR_ENV] = "invalid-handoff"
+                continue
+            invalid_handoff = False
+            if _SILENT_CONSOLE_ACTIVE:
+                clear_native_console()
+            result = run_action(actions, action, url=url, title=title, accent=accent)
+            if _SILENT_CONSOLE_ACTIVE:
+                clear_native_console()
             if action == "failsafe" and result == RETURN_FROM_FAILSAFE_STATUS:
                 LOG.info("Returning from X11 failsafe to Whale on %s", platform)
                 whale_env.pop(RETURN_ERROR_ENV, None)
@@ -261,7 +510,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=("xcb", "eglfs"), default="xcb")
     parser.add_argument("--config", help="Path to Whale's TOML configuration")
-    parser.add_argument("--moonlight-cage", action="store_true", help="Enable the experimental Moonlight handoff from EGLFS")
+    parser.add_argument("--prepare-tty3", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--moonlight-labwc", "--moonlight-cage", dest="moonlight_labwc", action="store_true",
+                        help="Enable the Moonlight handoff on labwc from EGLFS")
+    parser.add_argument("--web-kiosk", "--web-kiosk-cage", dest="web_kiosk", action="store_true",
+                        help="Enable the WPE/Cog web kiosk handoff on labwc from EGLFS")
     xfce_options = parser.add_mutually_exclusive_group()
     xfce_options.add_argument("--xfce-on-demand", action="store_true", help="Enable the XFCE desktop from a local EGLFS session")
     xfce_options.add_argument("--xfce-nested", action="store_true", help="Test the XFCE handoff in Xephyr inside an existing X11 session")
@@ -275,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.platform == "xcb" and not os.environ.get("DISPLAY"):
         LOG.error("X11 requires DISPLAY from an active graphical session")
         return 2
+    if args.prepare_tty3 and (args.platform != "eglfs" or os.environ.get("XDG_VTNR") != "3"):
+        parser.error("--prepare-tty3 requires native EGLFS on tty3")
     if args.fallback_x11 and args.platform != "eglfs":
         parser.error("--fallback-x11 requires --platform eglfs")
     if args.recover_lightdm and not args.fallback_x11:
@@ -292,13 +547,20 @@ def main(argv: list[str] | None = None) -> int:
                                args.startup_timeout, recover_lightdm=args.recover_lightdm)
     actions = {}
     try:
-        if args.moonlight_cage:
+        if args.moonlight_labwc:
             if args.platform != "eglfs":
-                parser.error("--moonlight-cage requires --platform eglfs")
-            for executable in ("cage", "flatpak"):
+                parser.error("--moonlight-labwc requires --platform eglfs")
+            for executable in ("labwc", "flatpak"):
                 if shutil.which(executable) is None:
-                    parser.error(f"--moonlight-cage requires {executable} in PATH")
+                    parser.error(f"--moonlight-labwc requires {executable} in PATH")
             actions["moonlight"] = run_moonlight
+        if args.web_kiosk:
+            if args.platform != "eglfs":
+                parser.error("--web-kiosk requires --platform eglfs")
+            for executable in ("labwc", "cog"):
+                if shutil.which(executable) is None:
+                    parser.error(f"--web-kiosk requires {executable} in PATH")
+            actions["web"] = run_web_kiosk
         if args.xfce_on_demand or args.xfce_nested:
             expected_platform = "xcb" if args.xfce_nested else "eglfs"
             if args.platform != expected_platform:
@@ -307,21 +569,36 @@ def main(argv: list[str] | None = None) -> int:
                 xfce = XfceSession(nested=args.xfce_nested)
             except ValueError as error:
                 parser.error(str(error))
-            actions["xfce"] = lambda: xfce.run(supervise)
-            actions["volumes"] = lambda: xfce.run(supervise, volumes=True)
-            actions["failsafe"] = lambda: xfce.run(supervise, failsafe=x11_command)
+            actions["xfce"] = lambda: xfce.run(supervise_session)
+            actions["volumes"] = lambda: xfce.run(supervise_session, volumes=True)
+            actions["failsafe"] = lambda: xfce.run(supervise_session, failsafe=x11_command)
         elif recovery and os.environ.get("DISPLAY"):
-            actions["failsafe"] = lambda: supervise(
+            actions["failsafe"] = lambda: supervise_whale(
                 x11_command, "Whale X11 failsafe", env=os.environ | {X11_FAILSAFE_ENV: "1"},
                 handoff_status=RETURN_FROM_FAILSAFE_STATUS,
             )
-        if actions:
-            return run_session_handoffs(command, args.platform, actions, recovery)
-        if args.platform == "eglfs":
-            return launch_eglfs(command, recovery=recovery)
-        return supervise(command, f"Whale on {args.platform}")
+        output = physical_output_lock() if args.platform == "eglfs" else nullcontext()
+        log_redirect = native_output_log() if args.prepare_tty3 else nullcontext()
+        keyboard = native_keyboard_mode() if args.prepare_tty3 else nullcontext()
+        silent = silent_boot_console() if args.prepare_tty3 else nullcontext()
+        with output, log_redirect, keyboard, silent:
+            if actions:
+                env = os.environ | {CONTROLLER_POLICY_ENV: "disabled"} if args.xfce_nested else None
+                return run_session_handoffs(command, args.platform, actions, recovery, env=env)
+            if args.platform == "eglfs":
+                return launch_eglfs(command, recovery=recovery)
+            return supervise_whale(command, f"Whale on {args.platform}")
+    except PhysicalOutputBusy as error:
+        LOG.error("%s", error)
+        return PHYSICAL_OUTPUT_BUSY_STATUS
     except ShutdownRequested as shutdown:
         return 128 + shutdown.signum
+    except subprocess.CalledProcessError as error:
+        LOG.error("Unable to set the tty3 keyboard mode: %s", error)
+        return 1
+    except SessionCleanupFailed as error:
+        LOG.error("External session cleanup failed: %s", error)
+        return 1
 
 
 if __name__ == "__main__":

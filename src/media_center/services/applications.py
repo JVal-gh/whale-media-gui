@@ -18,7 +18,7 @@ class ApplicationService(QObject):
         self._process: subprocess.Popen | None = None
         self.last_process = None
 
-    def launch(self, argv: list[str], wait: bool = False) -> bool:
+    def launch(self, argv: list[str], wait: bool = False, *, env: dict[str, str] | None = None) -> bool:
         if not argv:
             self.failed.emit("No hay un comando configurado para esta acción.")
             return False
@@ -26,7 +26,7 @@ class ApplicationService(QObject):
             self.failed.emit(f"No se encuentra «{argv[0]}». Revisa la configuración.")
             return False
         try:
-            process = subprocess.Popen(argv, start_new_session=True)
+            process = subprocess.Popen(argv, env=env, start_new_session=True)
         except OSError as exc:
             self.failed.emit(f"No se pudo iniciar la aplicación: {exc}")
             return False
@@ -39,11 +39,14 @@ class ApplicationService(QObject):
             timer.setInterval(500)
 
             def poll() -> None:
-                if process.poll() is not None:
+                code = process.poll()
+                if code is not None:
                     timer.stop()
                     timer.deleteLater()
                     self._process = None
                     self.returned.emit()
+                    if code:
+                        self.failed.emit(f"Moonlight terminó con código {code}.")
 
             timer.timeout.connect(poll)
             timer.start()

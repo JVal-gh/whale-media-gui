@@ -7,6 +7,7 @@ from PySide6.QtCore import QProcess
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
+from .handoff import take_controller_permission
 from .i18n import InterfaceLanguage
 from .input.controller import Controller
 from .input.desktop import DesktopInput
@@ -31,7 +32,7 @@ def main(logout_command: str, mode: str) -> int:
     menu.setWindowTitle("Media Center")
     hint = DesktopReturnHint(screen, round(scale, 2), language.language)
     hotkey = DesktopHotkey(app)
-    controller = Controller(app)
+    controller = Controller(app, capture_allowed=take_controller_permission(os.environ))
     logout = QProcess(app)
 
     def show_menu():

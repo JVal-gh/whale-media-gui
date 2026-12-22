@@ -22,7 +22,8 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.11|Version: 0.0.11
+Versión: 0.0.13|Version: 0.0.13
+El mando está desactivado en esta sesión.|Controller capture is disabled in this session.
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
 Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd|Dependencies: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd
@@ -61,6 +62,8 @@ Cancelar|Cancel
 Aceptar|Accept
 Guardar|Save
 Guardar cambios|Save changes
+Comando inválido. Revisa las comillas y las barras invertidas.|Invalid command. Check the quotes and backslashes.
+Introduce un comando válido.|Enter a valid command.
 Actualizar dispositivos|Refresh devices
 Añadir|Add
 Editar|Edit
@@ -146,6 +149,9 @@ Selecciona una acción|Choose an action
 Esta opción requiere iniciar Whale en X11.|This option requires running Whale on X11.
 No se pudo solicitar la apertura de Moonlight.|Could not request Moonlight to open.
 Moonlight se cerró por un error. Puedes volver a abrirlo.|Moonlight stopped unexpectedly. You can try opening it again.
+No se pudo abrir la aplicación web en WPE/Cog.|Could not open the web app in WPE/Cog.
+La aplicación web se cerró por un error. Puedes volver a abrirla.|The web app closed unexpectedly. You can try opening it again.
+Kiosco web (WPE/Cog)|Web kiosk (WPE/Cog)
 EGLFS no pudo iniciar. Whale está en modo X11.|EGLFS failed to start. Whale is running in X11 mode.
 Modo seguro X11|X11 failsafe
 Forzar el modo X11-Fallback|Force X11-Fallback mode

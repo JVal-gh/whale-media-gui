@@ -1,0 +1,512 @@
+"""Regression checks for controller ownership and supervised handoffs."""
+
+import errno
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from PySide6.QtCore import QCoreApplication
+from evdev import ecodes as ec
+
+from media_center import supervisor, xfce_session
+from media_center.handoff import (
+    CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, PHYSICAL_OUTPUT_BUSY_STATUS, REQUEST_PATH_ENV,
+    RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
+    RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, SUPERVISED_ENV, controller_policy, take_controller_permission,
+)
+from media_center.input.controller import Controller, possible_xbox
+
+
+class ControllerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        with patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "enabled"}):
+            self.controller = Controller()
+        self.controller.timer.stop()
+        self.addCleanup(self.controller.close)
+        self.device = Mock()
+        self.device.name = "Xbox controller"
+        self.device.info.vendor = 0x045E
+        self.device.capabilities.return_value = {
+            ec.EV_KEY: [ec.BTN_SOUTH, ec.BTN_EAST],
+            ec.EV_ABS: [ec.ABS_X, ec.ABS_Y, ec.ABS_RY],
+        }
+        self.device.active_keys.return_value = [ec.BTN_SOUTH]
+        self.device.absinfo.return_value = SimpleNamespace(min=-100, max=100, value=80)
+        self.device.read.side_effect = BlockingIOError
+        self.factory = Mock(return_value=self.device)
+        self.controller.evdev = SimpleNamespace(InputDevice=self.factory)
+        scan = patch("media_center.input.controller.glob.glob", return_value=["/dev/input/fake"])
+        scan.start()
+        self.addCleanup(scan.stop)
+        settings = patch("media_center.input.controller.QSettings")
+        settings.start().return_value.value.return_value = ""
+        self.addCleanup(settings.stop)
+
+    def test_sysfs_filters_known_non_xbox_but_keeps_supported_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = [
+                ("keyboard", "1234", "USB keyboard"),
+                ("usb", "045e", "USB controller"),
+                ("bluetooth", "028e", "Xbox Wireless Controller"),
+                ("missing", None, None),
+            ]
+            for name, vendor, device_name in entries:
+                if vendor is not None:
+                    device = root / name / "device"
+                    (device / "id").mkdir(parents=True)
+                    (device / "id" / "vendor").write_text(vendor)
+                    (device / "name").write_text(device_name)
+            with patch("media_center.input.controller.SYS_INPUT", root):
+                self.assertEqual(
+                    [possible_xbox("/dev/input/" + name) for name, _, _ in entries],
+                    [False, True, True, True],
+                )
+            with (patch("media_center.input.controller.SYS_INPUT", root),
+                  patch("media_center.input.controller.glob.glob",
+                        return_value=["/dev/input/" + name for name, _, _ in entries])):
+                self.assertTrue(self.controller.acquire())
+            self.factory.assert_called_once_with("/dev/input/bluetooth")
+
+    def test_cached_path_is_revalidated_and_a_reconnected_device_is_found(self):
+        paths = ["/dev/input/event1", "/dev/input/event8"]
+        with (patch("media_center.input.controller.glob.glob", return_value=paths),
+              patch("media_center.input.controller.possible_xbox", return_value=True),
+              patch("media_center.input.controller.Path.read_text", side_effect=FileNotFoundError)):
+            self.controller.last_device_path = paths[1]
+            self.factory.side_effect = [OSError(errno.ENODEV, "reconnected elsewhere"), self.device]
+            self.assertTrue(self.controller.acquire())
+        self.assertEqual([call.args[0] for call in self.factory.call_args_list], paths[::-1])
+        self.assertEqual(self.controller.last_device_path, paths[0])
+
+    def test_release_closes_descriptor_and_clears_input(self):
+        self.assertTrue(self.controller.acquire())
+        self.assertTrue(self.controller.acquire())
+        self.device.grab.assert_called_once()
+        self.assertIn(ec.BTN_SOUTH, self.controller.blocked_keys)
+        self.assertIn(ec.ABS_RY, self.controller.blocked_axes)
+        self.controller.right_y = .8
+        self.controller.release()
+        self.device.close.assert_called_once()
+        self.assertFalse(self.controller.grabbed)
+        self.assertEqual(self.controller.right_y, 0)
+        self.assertIsNone(self.controller.device)
+
+    def test_unplug_while_arming_does_not_publish_closed_descriptor(self):
+        self.device.active_keys.side_effect = OSError(errno.ENODEV, "unplugged")
+        self.assertFalse(self.controller.acquire())
+        self.assertIsNone(self.controller.device)
+        self.device.close.assert_called_once()
+        self.device.active_keys.side_effect = None
+        self.controller.scan_frames = 59
+        self.controller.poll()
+        self.assertTrue(self.controller.grabbed)
+
+    def test_busy_controller_retries_and_ignores_held_button(self):
+        self.device.grab.side_effect = OSError(errno.EBUSY, "owned elsewhere")
+        self.assertFalse(self.controller.acquire())
+        self.assertIsNone(self.controller.device)
+        self.device.grab.side_effect = None
+        self.controller.scan_frames = 59
+        self.controller.poll()
+        self.assertTrue(self.controller.grabbed)
+        activated = Mock()
+        self.controller.activate.connect(activated)
+        self.device.read.side_effect = None
+        self.device.read.return_value = [
+            SimpleNamespace(type=ec.EV_KEY, code=ec.BTN_SOUTH, value=value)
+            for value in (1, 0, 1)
+        ]
+        self.controller.poll()
+        activated.assert_called_once()
+
+    def test_releasing_during_signal_discards_remaining_events(self):
+        self.assertTrue(self.controller.acquire())
+        self.controller.activate.connect(self.controller.release)
+        reordered = Mock()
+        self.controller.reorder.connect(reordered)
+        self.device.read.side_effect = None
+        self.device.read.return_value = [
+            SimpleNamespace(type=ec.EV_KEY, code=code, value=value)
+            for code, value in [(ec.BTN_SOUTH, 0), (ec.BTN_SOUTH, 1), (ec.BTN_NORTH, 1)]
+        ]
+        self.controller.poll()
+        reordered.assert_not_called()
+        self.device.close.assert_called_once()
+
+
+    def test_disconnect_retries_only_until_the_session_releases(self):
+        self.assertTrue(self.controller.acquire())
+        self.device.read.side_effect = OSError(errno.ENODEV, "unplugged")
+        self.controller.poll()
+        self.assertIsNone(self.controller.device)
+        self.assertTrue(self.controller.capture_enabled)
+        self.device.read.side_effect = BlockingIOError
+        self.controller.poll()
+        self.assertTrue(self.controller.grabbed)
+
+        self.controller.release()
+        self.factory.reset_mock()
+        self.controller.scan_frames = 59
+        self.controller.poll()
+        self.factory.assert_not_called()
+
+    def test_disabled_session_cannot_open_device_or_start_polling(self):
+        with patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "disabled"}):
+            controller = Controller()
+        self.addCleanup(controller.close)
+        desktop = Mock()
+        with (patch("media_center.input.controller.glob.glob") as scan,
+              patch("media_center.input.controller.DesktopInput", return_value=desktop)):
+            self.assertIsNone(controller.evdev)
+            self.assertFalse(controller.acquire())
+            self.assertTrue(controller.enter_desktop())
+            controller.resume_after_resync()
+            controller.poll()
+            controller._find_xbox()
+            scan.assert_not_called()
+        self.assertFalse(controller.capture_enabled)
+        self.assertFalse(controller.timer.isActive())
+
+
+class PhysicalOutputTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.lock_path = Path(directory.name) / "physical.lock"
+        lock = patch.object(supervisor, "PHYSICAL_LOCK_PATH", self.lock_path)
+        lock.start()
+        self.addCleanup(lock.stop)
+
+    def test_physical_lock_is_held_during_the_session_and_released_after_exit(self):
+        def run(*_args, **_kwargs):
+            with self.assertRaises(supervisor.PhysicalOutputBusy):
+                with supervisor.physical_output_lock():
+                    self.fail("another supervisor acquired the physical lock")
+            return 0
+
+        with patch.object(supervisor, "run_session_handoffs", side_effect=run), patch.object(supervisor, "XfceSession"):
+            self.assertEqual(supervisor.main(["--platform", "eglfs", "--xfce-on-demand"]), 0)
+        with supervisor.physical_output_lock():
+            with patch.object(supervisor, "launch_eglfs") as launch:
+                self.assertEqual(supervisor.main(["--platform", "eglfs"]), PHYSICAL_OUTPUT_BUSY_STATUS)
+            launch.assert_not_called()
+
+    def test_contending_native_launcher_does_not_change_keyboard_mode(self):
+        with (supervisor.physical_output_lock(), patch.dict(os.environ, {"XDG_VTNR": "3"}),
+              patch.object(supervisor, "native_keyboard_mode", return_value=MagicMock()) as keyboard,
+              patch.object(supervisor, "launch_eglfs") as launch):
+            self.assertEqual(
+                supervisor.main(["--platform", "eglfs", "--prepare-tty3"]), PHYSICAL_OUTPUT_BUSY_STATUS,
+            )
+        keyboard.return_value.__enter__.assert_not_called()
+        launch.assert_not_called()
+
+    def test_virtual_supervisors_do_not_take_the_physical_lock(self):
+        with (supervisor.physical_output_lock(), patch.dict(os.environ, {"DISPLAY": ":2"}),
+              patch.object(supervisor, "supervise_whale", return_value=0) as run,
+              patch.object(supervisor, "run_session_handoffs", return_value=0) as nested,
+              patch.object(supervisor, "XfceSession")):
+            self.assertEqual(supervisor.main(["--platform", "xcb"]), 0)
+            self.assertEqual(supervisor.main(["--platform", "xcb", "--xfce-nested"]), 0)
+        run.assert_called_once()
+        nested.assert_called_once()
+
+    def test_killing_owner_releases_lock_while_spawned_child_remains(self):
+        marker = self.lock_path.with_suffix(".child")
+        holder_code = """
+import subprocess, sys
+from pathlib import Path
+from media_center import supervisor
+
+supervisor.PHYSICAL_LOCK_PATH = Path(sys.argv[1])
+with supervisor.physical_output_lock():
+    child_code = (
+        "import os, sys, time; from pathlib import Path; "
+        "target = Path(sys.argv[1]); tmp = target.with_suffix('.tmp'); "
+        "tmp.write_text(str(os.getpid())); tmp.replace(target); time.sleep(8)"
+    )
+    child, _ = supervisor.spawn_child([sys.executable, "-c", child_code, sys.argv[2]], None, False)
+    child.wait()
+"""
+        with subprocess.Popen([sys.executable, "-c", holder_code, str(self.lock_path), str(marker)]) as holder:
+            try:
+
+                deadline = time.monotonic() + 5
+                while not marker.is_file() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                self.assertTrue(marker.exists())
+                child_pid = int(marker.read_text())
+                self.addCleanup(os.kill, child_pid, 15)
+                with self.assertRaises(supervisor.PhysicalOutputBusy):
+                    with supervisor.physical_output_lock():
+                        pass
+                holder.kill()
+                holder.wait(timeout=5)
+                self.assertTrue(Path(f"/proc/{child_pid}").exists())
+                with supervisor.physical_output_lock():
+                    self.assertTrue(self.lock_path.exists())
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+
+
+class SupervisorTests(unittest.TestCase):
+    def test_recipient_does_not_pass_its_permission_to_children(self):
+        env = {CONTROLLER_POLICY_ENV: "enabled"}
+        self.assertTrue(take_controller_permission(env))
+        self.assertEqual(controller_policy(env.copy()), "disabled")
+        self.assertFalse(take_controller_permission(env))
+
+    def test_only_the_bridge_receives_xfce_capture_permission(self):
+        with (patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "enabled"}),
+              patch.object(xfce_session.subprocess, "Popen") as start):
+            start.return_value.wait.return_value = 0
+            self.assertEqual(xfce_session.run_desktop("enabled", "xfce4-session", "logout", "native"), 0)
+        desktop, bridge = start.call_args_list
+        self.assertEqual(desktop.kwargs["env"][CONTROLLER_POLICY_ENV], "disabled")
+        self.assertEqual(bridge.kwargs["env"][CONTROLLER_POLICY_ENV], "enabled")
+
+    def test_controller_policy_is_set_per_whale_child(self):
+        for env, expected in [({}, "enabled"), ({"DISPLAY": ":0"}, "enabled"),
+                              ({"DISPLAY": ":2.0"}, "disabled"),
+                              ({"DISPLAY": ":4", CONTROLLER_POLICY_ENV: "disabled"}, "disabled")]:
+            with self.subTest(env=env), patch.object(supervisor, "supervise", return_value=0) as run:
+                self.assertEqual(supervisor.supervise_whale(["unused"], "test", env=env), 0)
+                self.assertEqual(run.call_args.kwargs["env"][CONTROLLER_POLICY_ENV], expected)
+
+    def test_standalone_x11_uses_the_explicit_policy(self):
+        from media_center.__main__ import main
+
+        for policy in ("enabled", "disabled"):
+            args = ["media_center", "--platform", "xcb", "--controller-policy", policy]
+            with (self.subTest(policy=policy),
+                  patch.object(sys, "argv", args),
+                  patch.dict(os.environ, {SUPERVISED_ENV: ""}),
+                  patch.object(supervisor, "supervise_whale", return_value=0) as run):
+                self.assertEqual(main(), 0)
+                self.assertEqual(run.call_args.kwargs["env"][CONTROLLER_POLICY_ENV], policy)
+
+    def test_moonlight_labwc_launch_builds_session_and_strips_capture_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "labwc"
+            with (patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "disabled", "DISPLAY": ":0"}),
+                  patch.object(supervisor.shutil, "which", return_value="/usr/bin/labwc")):
+                command, env = supervisor.moonlight_labwc_launch(config_dir)
+            self.assertEqual(command[:3], ["/usr/bin/labwc", "-C", str(config_dir)])
+            self.assertEqual(command[3], "-s")
+            session_script = Path(command[4])
+            self.assertTrue(session_script.is_file())
+            self.assertTrue((config_dir / "rc.xml").is_file())
+            script_text = session_script.read_text(encoding="utf-8")
+            self.assertIn("com.moonlight_stream.Moonlight", script_text)
+            self.assertIn("/usr/bin/labwc --exit", script_text)
+        self.assertNotIn(CONTROLLER_POLICY_ENV, env)
+        self.assertNotIn("DISPLAY", env)
+        self.assertEqual(env.get("LIBSEAT_BACKEND"), "logind")
+        self.assertEqual(controller_policy({CONTROLLER_POLICY_ENV: "invalid"}), "disabled")
+
+    def test_native_output_log_and_silent_console_redirect_child_io_and_restore_tty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "supervisor.log"
+            tty_path = Path(directory) / "fake_tty3"
+            tty_path.write_bytes(b"")
+            with supervisor.native_output_log(log_path), supervisor.silent_boot_console(str(tty_path)):
+                self.assertTrue(supervisor._SILENT_CONSOLE_ACTIVE)
+                child, _ = supervisor.spawn_child(
+                    [sys.executable, "-c", "import sys; print('stdout-msg'); print('stderr-msg', file=sys.stderr)"],
+                    None,
+                    False,
+                )
+                self.assertEqual(child.wait(timeout=5), 0)
+                supervisor.LOG.info("handoff-log-entry")
+                supervisor.clear_native_console(str(tty_path))
+            self.assertFalse(supervisor._SILENT_CONSOLE_ACTIVE)
+            log_text = log_path.read_text(encoding="utf-8")
+            self.assertIn("stdout-msg", log_text)
+            self.assertIn("stderr-msg", log_text)
+            self.assertIn("handoff-log-entry", log_text)
+            tty_bytes = tty_path.read_bytes()
+            self.assertTrue(tty_bytes.startswith(supervisor._ANSI_HIDE_AND_CLEAR))
+            self.assertTrue(tty_bytes.endswith(supervisor._ANSI_RESTORE_CONSOLE))
+
+    def test_restart_reopens_whale_with_a_new_startup_handshake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = Path(directory) / "started"
+            code = (
+                "import os, sys; from pathlib import Path; "
+                f"assert os.environ[{SUPERVISED_ENV!r}] == '1'; "
+                "os.write(int(os.environ['WHALE_STARTUP_READY_FD']), b'1'); "
+                "marker = Path(sys.argv[1]); "
+                f"status = 0 if marker.exists() else {RESTART_EXIT_STATUS}; "
+                "marker.touch(); raise SystemExit(status)"
+            )
+            self.assertEqual(supervisor.supervise_whale(
+                [sys.executable, "-c", code, str(started)], "restart test", startup_timeout=5), 0)
+
+    def test_session_reaps_detached_descendants_and_keeps_other_children(self):
+        with tempfile.TemporaryDirectory() as directory:
+            detached_pid = Path(directory) / "detached"
+            detached = (
+                "import os, signal, sys, time; from pathlib import Path; "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)"
+            )
+            leader = (
+                "import subprocess, sys, time; from pathlib import Path; "
+                "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], start_new_session=True); "
+                "marker = Path(sys.argv[2]); "
+                "deadline = time.monotonic() + 5\n"
+                "while not marker.exists() and time.monotonic() < deadline: time.sleep(.01)\n"
+                "assert marker.exists(); raise SystemExit(7)"
+            )
+            with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as unrelated:
+                try:
+                    with patch.object(supervisor, "STOP_TIMEOUT", .25):
+                        self.assertEqual(supervisor.supervise_session(
+                            [sys.executable, "-c", leader, detached, str(detached_pid)], "cleanup test"), 7)
+                    self.assertFalse(Path("/proc", detached_pid.read_text()).exists())
+                    self.assertIsNone(unrelated.poll())
+                finally:
+                    unrelated.terminate()
+
+    def test_action_return_and_failure_restore_tile(self):
+        for action, outcome in [("moonlight", 0), ("moonlight", 7), ("xfce", OSError("spawn failed"))]:
+            with self.subTest(action=action, outcome=outcome):
+                handoff = Mock(side_effect=outcome if isinstance(outcome, OSError) else None,
+                               return_value=outcome)
+                calls = []
+
+                def whale(_command, *, env, **_kwargs):
+                    calls.append(env.copy())
+                    if len(calls) == 1:
+                        Path(env[REQUEST_PATH_ENV]).write_text(json.dumps({"action": action, "tile_id": "selected"}))
+                        return HANDOFF_EXIT_STATUS
+                    handoff.assert_called_once()
+                    return 0
+
+                with patch.object(supervisor, "launch_eglfs", side_effect=whale):
+                    self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {action: handoff}), 0)
+                self.assertEqual(calls[1][RETURN_TILE_ENV], "selected")
+                self.assertEqual(calls[1].get(RETURN_ERROR_ENV), action if outcome else None)
+
+    def test_recovery_after_visible_child_crashes_or_stalls(self):
+        for behavior in ("raise SystemExit(7)", "time.sleep(60)"):
+            with self.subTest(behavior=behavior):
+                ready = ("import os, time; "
+                         "os.write(int(os.environ['WHALE_STARTUP_READY_FD']), b'1'); ")
+                command = [sys.executable, "-c", ready + behavior]
+                fallback = [sys.executable, "-c",
+                            "import os; assert os.environ['WHALE_RECOVERED_TO_X11'] == '1'"]
+                # The fallback also participates in the startup handshake.
+                fallback[-1] = ready + fallback[-1]
+                recovery = supervisor.X11Recovery(fallback, retries=0, timeout=5)
+                with patch.object(supervisor, "HEARTBEAT_TIMEOUT", .2):
+                    self.assertEqual(supervisor.launch_eglfs(
+                        command, env={"DISPLAY": ":test"}, recovery=recovery), 0)
+
+    def test_normal_exit_and_handoff_skip_recovery(self):
+        for status in (0, HANDOFF_EXIT_STATUS):
+            with self.subTest(status=status), patch.object(supervisor, "supervise", return_value=status) as supervise:
+                recovery = supervisor.X11Recovery(["unused"], retries=1, timeout=5)
+                self.assertEqual(supervisor.launch_eglfs(
+                    [], handoff_status=HANDOFF_EXIT_STATUS, recovery=recovery), status)
+                supervise.assert_called_once()
+
+    def test_crash_on_return_reopens_manual_failsafe(self):
+        def request_failsafe(_command, *, env, **_kwargs):
+            Path(env[REQUEST_PATH_ENV]).write_text('{"action": "failsafe", "tile_id": "options"}')
+            return HANDOFF_EXIT_STATUS
+
+        failsafe = Mock(return_value=RETURN_FROM_FAILSAFE_STATUS)
+        with (patch.object(supervisor, "launch_eglfs", side_effect=request_failsafe),
+              patch.object(supervisor, "supervise", side_effect=[7, 0])):
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"failsafe": failsafe}), 0)
+        self.assertEqual(failsafe.call_count, 2)
+
+    def test_invalid_request_restarts_once(self):
+        action = Mock()
+        with patch.object(supervisor, "launch_eglfs", return_value=HANDOFF_EXIT_STATUS) as whale:
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"xfce": action}), 1)
+        self.assertEqual(whale.call_count, 2)
+        action.assert_not_called()
+
+    def test_web_kiosk_handoff_passes_validated_url_and_restores_tile(self):
+        seen_envs = []
+
+        def fake_whale(_command, *, env, **_kwargs):
+            seen_envs.append(dict(env))
+            if len(seen_envs) == 1:
+                Path(env[REQUEST_PATH_ENV]).write_text(
+                    json.dumps({
+                        "action": "web",
+                        "tile_id": "builtin-1",
+                        "url": "http://media-srv:8096",
+                        "title": "Jellyfin",
+                        "accent": "#88a9ff",
+                    }),
+                    encoding="utf-8",
+                )
+                return HANDOFF_EXIT_STATUS
+            return 0
+
+        web_action = Mock(return_value=0)
+        with patch.object(supervisor, "launch_eglfs", side_effect=fake_whale):
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"web": web_action}), 0)
+        web_action.assert_called_once_with("http://media-srv:8096", title="Jellyfin", accent="#88a9ff")
+        self.assertEqual(seen_envs[1].get(RETURN_TILE_ENV), "builtin-1")
+        self.assertNotIn(RETURN_ERROR_ENV, seen_envs[1])
+
+    def test_web_kiosk_handoff_rejects_invalid_url(self):
+        def bad_request(_command, *, env, **_kwargs):
+            Path(env[REQUEST_PATH_ENV]).write_text(
+                json.dumps({"action": "web", "tile_id": "builtin-1", "url": "file:///etc/passwd"}),
+                encoding="utf-8",
+            )
+            return HANDOFF_EXIT_STATUS
+
+        web_action = Mock(return_value=0)
+        with patch.object(supervisor, "launch_eglfs", side_effect=bad_request):
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"web": web_action}), 1)
+        web_action.assert_not_called()
+
+    def test_wpe_kiosk_launch_isolates_dbus_and_uses_labwc_session_mode(self):
+        from media_center.services.kiosk import wpe_kiosk_launch
+
+        with tempfile.TemporaryDirectory() as directory:
+            cmd, env = wpe_kiosk_launch(
+                "http://media-srv:8096",
+                title="Jellyfin",
+                accent="#88a9ff",
+                use_labwc=True,
+                nested=False,
+                profile_root=Path(directory),
+                base_env={
+                    "PATH": "/usr/bin",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+                    "DISPLAY": ":2",
+                },
+            )
+            self.assertIn("-S", cmd)
+            self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", env)
+            self.assertNotIn("DISPLAY", env)
+            self.assertEqual(env["GTK_USE_PORTAL"], "0")
+            self.assertEqual(env["LIBSEAT_BACKEND"], "logind")
+            session_sh = (Path(directory) / "labwc" / "session.sh").read_text(encoding="utf-8")
+            self.assertIn("GDK_BACKEND=wayland", session_sh)
+            self.assertIn("trap cleanup INT TERM EXIT", session_sh)
+
+
+if __name__ == "__main__":
+    unittest.main()

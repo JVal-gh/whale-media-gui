@@ -43,7 +43,7 @@ The temporary XFCE desktop includes **Automatic Mount Volume** in Applications. 
 
 With the on-demand supervisor enabled, selecting **Automatic Mount Volume** in Whale's Options opens a separate X11 session containing only the full-screen configurator and `xfwm4`. Close it with **Back**, **Esc**, or Xbox **B** to return to the same option in Whale. An isolated VNC test verified both the shortcut and the full-screen return.
 
-## EGLFS startup recovery
+## EGLFS recovery
 
 **Options → X11 failsafe** forces the X11 fallback manually. With `--xfce-on-demand`, the supervisor starts a dedicated X11 session and shows the **X11-Fallback** indicator in Whale. If the supervisor is using `--fallback-x11` with an inherited X display, it can reuse that display. In the forced session, **Options → Return to Whale** restarts the original mode. Closing Whale ends the supervised run.
 
@@ -54,7 +54,7 @@ PYTHONPATH=src python3 -m media_center.supervisor --platform eglfs \
   --fallback-x11 --config config/defaults.toml
 ~~~
 
-Whale signals the supervisor when Qt exposes the window. If the EGLFS process exits without that signal or fails to expose a window within 15 seconds, the supervisor stops that attempt, retries EGLFS once and then attempts X11 once. Use `--eglfs-retries` to choose 0–3 retries and `--startup-timeout` to set the limit for each attempt. A later crash, a normal exit, or a request to stop the supervisor does not start another backend.
+Whale signals the supervisor when Qt exposes the window. If the EGLFS process exits without that signal or fails to expose a window within 15 seconds, the supervisor stops that attempt, retries EGLFS once and then attempts X11 once. Use `--eglfs-retries` to choose 0–3 retries and `--startup-timeout` to set the limit for each attempt. After startup, Whale sends a heartbeat from the Qt event loop. An unexpected exit or 30 seconds without a heartbeat counts as a failed EGLFS attempt. The supervisor stops and reaps an unresponsive child before retrying or attempting X11. A normal exit, an accepted session handoff and a request to stop the supervisor end the current attempt without triggering recovery.
 
 The X11 window shows an in-app recovery notice and an `X11-Fallback` label above the home breadcrumb for the whole recovery session. A regular X11 launch has no fallback label. After a Moonlight handoff, the last selected tile is also restored in X11. Recovery uses the inherited `DISPLAY` and X11 credentials.
 
@@ -85,3 +85,27 @@ The optional LightDM path was exercised with simulated service commands for an a
 On the NUC, isolated process checks covered clean exit, nonzero exit, spawn failure, missing X11 display and SIGTERM. The supervisor started Whale on X11 in VNC :2 and on EGLFS from a temporary VT. The EGLFS run logged OpenGL ES 3.2 on Mesa Intel ADL-N. Both supervised runs exited with status 143 after the test sent SIGTERM. After the native test, LightDM and Xorg returned, VNC :2 remained active, and no test process remained. Physical input was outside this check.
 
 A separate NUC test used a child that ignored SIGTERM. The supervisor killed and reaped that child after 5.02 seconds and returned 143.
+
+## Interface restart and external session cleanup
+
+During a supervised handoff or interface restart, a visible Whale window fades to black in 180 ms before the normal shutdown path. The supervisor waits for the process to exit before starting the next session. The last VNC frame and process order were checked in isolation. Visibility of the final EGLFS frame, DRM/TTY behavior and physical Xbox transfers still require testing.
+
+Accent, language and catalog changes close the current Whale window through its normal shutdown path. The launcher waits for it to exit before opening Whale again. In supervised recovery mode the new process starts with a fresh readiness handshake and heartbeat.
+
+For Cage and dedicated XFCE sessions, the supervisor also adopts and reaps descendants left behind by the session leader. It gives them time to exit on SIGTERM, then uses SIGKILL if needed. If cleanup cannot be confirmed, it ends the supervised run to avoid starting Whale over a session that may still hold the seat. Processes independently launched by a service manager are outside this process tree.
+
+## Exclusive ownership of the physical output
+
+The native EGLFS supervisor takes a nonblocking exclusive lock on `/run/lock/whale-eglfs.lock` before starting Whale or preparing tty3. It holds the lock through Whale restarts, Cage, XFCE and X11 recovery. A competing native supervisor exits with status 75. X11 clients, including VNC and nested tests, can run independently. The kernel releases the lock when its owner exits, including after a crash. Leave the lock file in place, since deleting it while a supervisor is running would allow another instance to lock a different inode.
+
+## Controller ownership across handoffs
+
+The supervisor sets `WHALE_CONTROLLER_POLICY` for Whale. Native EGLFS, physical X11 recovery and the native XFCE bridge can capture the controller. Whale on the test display `:2` and the nested XFCE setup disable capture by default. For another test display, launch with `WHALE_CONTROLLER_POLICY=disabled`. Keyboard and mouse still work. For a standalone X11 launch, pass `--controller-policy enabled` or `--controller-policy disabled` to `python3 -m media_center --platform xcb`. The bridge receives its policy separately from the XFCE desktop, whose terminals inherit disabled capture. Whale and the bridge keep permission only for themselves. Closing or crashing releases the kernel grab with the process descriptor, and a live owner retries after contention or disconnect only while its capture is active. Cage and Moonlight manage their own controller input. The policy coordinates Whale components, and the evdev grab provides kernel exclusivity.
+
+Controller discovery skips devices that sysfs identifies as outside the supported Xbox name and Microsoft vendor rules. Incomplete sysfs metadata falls back to evdev validation. The last successful device is a priority hint. Each attempt still checks the current node, address and input capabilities, so a reconnect can change its event number.
+
+On the NUC, 300 scans of 17 event nodes after warmup took 39.942 ms median, 52.052 ms at p95 and 64.259 ms maximum before filtering. The same test took 1.401 ms, 1.686 ms and 1.861 ms after filtering. The probe never attempted a kernel grab and found no accessible Xbox candidate. The p95 is below the 5 ms target for this case. Measure again with an Xbox connected before considering udev notifications or a worker thread.
+
+Whale closes its evdev descriptor before leaving. XFCE uses its own controller bridge and Moonlight handles the gamepad during playback. When Whale returns, it ignores controls held through the transition and retries if the device is unavailable. A missing or invalid handoff request reopens Whale once with a notice.
+
+Whale cierra su descriptor evdev antes de salir. XFCE usa su propio puente de entrada y Moonlight gestiona el mando durante el juego. Al volver, Whale ignora los controles que siguen pulsados y reintenta la captura si el dispositivo está ocupado o desconectado. Si falta la solicitud de transición o es inválida, Whale vuelve a abrirse una vez con un aviso.

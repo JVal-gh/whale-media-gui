@@ -1,7 +1,8 @@
 from pathlib import Path
+import shlex
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -17,6 +18,8 @@ from .transitions import enable_page_fades
 
 class TileManager(QDialog):
     """Controller-friendly editor hosted inside the main window."""
+
+    saveRequested = Signal()
 
     def __init__(self, items, parent):
         super().__init__(parent)
@@ -37,6 +40,7 @@ class TileManager(QDialog):
         self.index = 0
         self.edit_index = -1
         self.draft = {}
+        self.save_problem_page = None
         self.make_list()
         self.make_editor()
         self.make_browser()
@@ -92,7 +96,7 @@ class TileManager(QDialog):
         layout.addLayout(row)
         buttons = []
         for text, action in (("Añadir", self.add), ("Editar", self.edit),
-                             ("Eliminar", self.ask_delete), ("Guardar cambios", self.accept),
+                             ("Eliminar", self.ask_delete), ("Guardar cambios", lambda: self.saveRequested.emit()),
                              ("Cancelar", self.reject)):
             b = self.button(text, action)
             row.addWidget(b)
@@ -151,11 +155,15 @@ class TileManager(QDialog):
         self.kind = self.button("Tipo: comando", self.toggle_kind)
         self.browse = self.button("Explorar ejecutables", self.open_browser)
         self.background = QCheckBox("Mantener Media Center de fondo")
-        self.kiosk = QCheckBox("Kiosco web (Firefox)")
+        self.kiosk = QCheckBox("Kiosco web (WPE/Cog)")
         layout.addWidget(self.kind)
         layout.addWidget(self.browse)
         layout.addWidget(self.background)
         layout.addWidget(self.kiosk)
+        self.command_error = QLabel()
+        self.command_error.setWordWrap(True)
+        self.command_error.hide()
+        layout.addWidget(self.command_error)
         row = QHBoxLayout()
         layout.addLayout(row)
         save = self.button("Aceptar", self.save_edit)
@@ -187,6 +195,7 @@ class TileManager(QDialog):
         self.show_page(self.editor, self.editor_controls)
 
     def update_fields(self):
+        self.command_error.hide()
         for key, label in (("name","Nombre"), ("description","Descripción"),
                            ("icon","Icono"), ("value","Acción")):
             self.fields[key].setText(f"{label}  ·  {BRANDS.get(self.draft.get(key), self.draft.get(key, ''))}")
@@ -199,7 +208,24 @@ class TileManager(QDialog):
         self.update_fields()
 
     def save_edit(self):
-        if not self.draft.get("name", "").strip() or not self.draft.get("value", "").strip():
+        value = self.draft.get("value", "")
+        self.command_error.hide()
+        if self.draft.get("type") == "command" and not self.kiosk.isChecked():
+            try:
+                argv = shlex.split(value)
+            except ValueError:
+                message = "Comando inválido. Revisa las comillas y las barras invertidas."
+            else:
+                message = ""
+                if not argv or not argv[0] or "\0" in value:
+                    message = "Introduce un comando válido."
+            if message:
+                self.command_error.setText(message)
+                self.command_error.show()
+                self.index = self.controls.index(self.fields["value"])
+                self.mark()
+                return
+        if not self.draft.get("name", "").strip() or not value.strip():
             return
         self.draft["background"] = self.background.isChecked()
         self.draft["kiosk"] = self.kiosk.isChecked()
@@ -213,6 +239,21 @@ class TileManager(QDialog):
     def back_to_list(self):
         self.refresh()
         self.show_page(self.list_page, self.list_controls)
+
+    def show_save_problem(self, title, detail, reload=None):
+        if self.save_problem_page is not None:
+            self.pages.removeWidget(self.save_problem_page)
+            self.save_problem_page.deleteLater()
+        self.save_problem_page, layout = self.page(title, detail)
+        keep = self.button("Volver a mis cambios", self.back_to_list)
+        layout.addWidget(keep)
+        controls = [keep]
+        if reload is not None:
+            reload_button = self.button("Descartar y recargar", reload)
+            layout.addWidget(reload_button)
+            controls.append(reload_button)
+        layout.addStretch(1)
+        self.show_page(self.save_problem_page, controls)
 
     def ask_delete(self):
         if self.list.currentRow() < 0 or self.locked(self.list.currentRow()) or len(self.items) <= 1:
