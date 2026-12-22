@@ -202,6 +202,7 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
         returning_from_failsafe = False
+        invalid_handoff = False
         while True:
             if returning_from_failsafe:
                 try:
@@ -239,7 +240,13 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
                     raise ValueError("Missing tile ID")
             except (OSError, ValueError) as error:
                 LOG.error("Invalid session handoff: %s", error)
-                return 1
+                if invalid_handoff:
+                    return 1
+                invalid_handoff = True
+                whale_env.pop(RETURN_TILE_ENV, None)
+                whale_env[RETURN_ERROR_ENV] = "invalid-handoff"
+                continue
+            invalid_handoff = False
             result = run_action(actions, action)
             if action == "failsafe" and result == RETURN_FROM_FAILSAFE_STATUS:
                 LOG.info("Returning from X11 failsafe to Whale on %s", platform)

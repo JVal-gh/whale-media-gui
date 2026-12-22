@@ -85,3 +85,9 @@ The optional LightDM path was exercised with simulated service commands for an a
 On the NUC, isolated process checks covered clean exit, nonzero exit, spawn failure, missing X11 display and SIGTERM. The supervisor started Whale on X11 in VNC :2 and on EGLFS from a temporary VT. The EGLFS run logged OpenGL ES 3.2 on Mesa Intel ADL-N. Both supervised runs exited with status 143 after the test sent SIGTERM. After the native test, LightDM and Xorg returned, VNC :2 remained active, and no test process remained. Physical input was outside this check.
 
 A separate NUC test used a child that ignored SIGTERM. The supervisor killed and reaped that child after 5.02 seconds and returned 143.
+
+## Controller ownership across handoffs
+
+Whale closes its evdev descriptor before leaving. XFCE uses its own controller bridge and Moonlight handles the gamepad during playback. When Whale returns, it ignores controls held through the transition and retries if the device is unavailable. A missing or invalid handoff request reopens Whale once with a notice.
+
+Whale cierra su descriptor evdev antes de salir. XFCE usa su propio puente de entrada y Moonlight gestiona el mando durante el juego. Al volver, Whale ignora los controles que siguen pulsados y reintenta la captura si el dispositivo está ocupado o desconectado. Si falta la solicitud de transición o es inválida, Whale vuelve a abrirse una vez con un aviso.

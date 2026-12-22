@@ -6,6 +6,8 @@
 
 La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs/NATIVE_LOGIN.md) en tty3, con acceso automático opcional y retorno a LightDM. La rama principal anterior sigue disponible como `legacy`.
 
+La [versión 0.0.11.1](CHANGELOG.md#v00111) mejora la captura del mando y la recuperación entre [sesiones supervisadas](docs/SUPERVISOR.md).
+
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
 Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex en el desarrollo.

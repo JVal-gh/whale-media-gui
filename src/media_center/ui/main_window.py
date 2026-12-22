@@ -1384,7 +1384,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.11", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.11.1", "Creador: JVal-gh · Colaboración: Codex", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -2305,6 +2305,7 @@ class MainWindow(QMainWindow):
         self._window_query.ready.connect(self._window_checked)
         self._kiosk_close = BackgroundQuery(self)
         self._launching = False
+        self._handoff_pending = False
         self._external_process = None
         self.watch_timer = QTimer(self)
         self.watch_timer.setInterval(150)
@@ -2865,6 +2866,8 @@ class MainWindow(QMainWindow):
         return self._queue_session_handoff(action, item["id"])
 
     def _queue_session_handoff(self, action: str, tile_id: str) -> bool:
+        if self._handoff_pending:
+            return True
         destination = os.environ.get(REQUEST_PATH_ENV)
         if not destination:
             return False
@@ -2883,6 +2886,8 @@ class MainWindow(QMainWindow):
             }
             self.show_runtime_notice(notices[action])
             return True
+        self._handoff_pending = True
+        self.controller.release()
         QTimer.singleShot(0, self._finish_session_handoff)
         return True
 
@@ -2903,6 +2908,8 @@ class MainWindow(QMainWindow):
             self.show_runtime_notice("XFCE se cerró por un error. Puedes volver a abrirlo.", 8000)
         elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "volumes":
             self.show_runtime_notice("No se pudo abrir Volumen de automontaje.", 8000)
+        elif failed_action == "invalid-handoff":
+            self.show_runtime_notice("No se pudo cambiar de sesión. Puedes volver a intentarlo.", 8000)
         elif failed_action == "failsafe":
             self.show_runtime_notice("No se pudo iniciar el modo X11-Fallback.", 8000)
             self.open_options()
@@ -3345,7 +3352,7 @@ class MainWindow(QMainWindow):
         return False
 
     def _launch_busy(self) -> bool:
-        return (self._launching or self._visuals_suspended or self.fade_callback is not None
+        return (self._handoff_pending or self._launching or self._visuals_suspended or self.fade_callback is not None
                 or self.window_watch is not None or self.returning_to_menu)
 
     def open_desktop_application(self, launch, *, background=False, kiosk=False) -> None:
@@ -3943,7 +3950,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(120, self._sync_controller_grab)
 
     def _sync_controller_grab(self) -> None:
-        if self._launching:
+        if self._launching or self._handoff_pending or getattr(self, "volume_process", None) is not None:
             return
         from PySide6.QtWidgets import QApplication
         active = QApplication.activeWindow()
@@ -3960,7 +3967,8 @@ class MainWindow(QMainWindow):
                 return
             self.return_from_desktop()
             return
-        if self.isVisible() and (self.returning_to_menu or not self.fade_surface.isVisible()) and (own_window or own_popup):
+        if (not self._visuals_suspended and self.isVisible() and (own_window or own_popup)
+                and (self.returning_to_menu or not self.fade_surface.isVisible())):
             self.controller.acquire()
         else:
             self.controller.release()

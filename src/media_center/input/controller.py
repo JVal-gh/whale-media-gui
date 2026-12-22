@@ -5,7 +5,6 @@ import glob
 import json
 import os
 from pathlib import Path
-import time
 from .desktop import DesktopInput
 
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
@@ -32,8 +31,6 @@ class Controller(QObject):
         self.device = None
         self.grabbed = False
         self.capture_enabled = False
-        self.waiting_for_neutral = True
-        self.neutral_since = None
         self.blocked_keys = set()
         self.blocked_axes = set()
         self.desktop = None
@@ -99,22 +96,16 @@ class Controller(QObject):
                 has_stick = ec.ABS_X in axes and ec.ABS_Y in axes
                 if (xbox_named or microsoft) and has_gamepad_buttons and has_stick:
                     candidate.grab()
+                    self._arm_input(candidate, axes)
                     self.device = candidate
                     self.grabbed = True
-                    self._arm_input()
-                    self.axes["x"] = self._axis_value(candidate, ec.ABS_X)
-                    self.axes["y"] = self._axis_value(candidate, ec.ABS_Y)
-                    if ec.ABS_HAT0X in axes:
-                        self.axes["hat_x"] = candidate.absinfo(ec.ABS_HAT0X).value
-                    if ec.ABS_HAT0Y in axes:
-                        self.axes["hat_y"] = candidate.absinfo(ec.ABS_HAT0Y).value
                     self.connected.emit(candidate.name)
                     return
                 candidate.close()
             except OSError as exc:
                 if candidate is not None:
                     candidate.close()
-                if exc.errno not in (errno.EACCES, errno.EPERM):
+                if exc.errno not in (errno.EACCES, errno.EPERM, errno.ENODEV, errno.ENOENT):
                     self.unavailable.emit(self._error_message(exc))
                     return
         self.unavailable.emit("Mando Xbox no detectado; comprueba Bluetooth y permisos de /dev/input.")
@@ -134,59 +125,46 @@ class Controller(QObject):
         return f"No se pudo capturar el mando Xbox: {exc}"
 
     def acquire(self) -> bool:
-        if self.resyncing:
+        if self.resyncing or self.missing_module:
             return False
         self.capture_enabled = True
         if self.device is None:
             self._find_xbox()
-            return self.grabbed
-        if self.grabbed:
-            return True
-        try:
-            self.device.grab()
-            self.grabbed = True
-            self._arm_input()
-            self.connected.emit(self.device.name)
-            return True
-        except OSError as exc:
-            self.unavailable.emit(self._error_message(exc))
-            return False
+        return self.grabbed
 
-    def _arm_input(self) -> None:
-        # Discard events queued while another application owned the controller.
+    def _arm_input(self, device, axes) -> None:
+        # Discard queued events and ignore controls held through the handoff.
         try:
             while True:
-                list(self.device.read())
+                list(device.read())
         except BlockingIOError:
             pass
-        except OSError:
-            pass
-        self.waiting_for_neutral = False
-        self.blocked_keys = set(self.device.active_keys())
-        self.dpad_pressed.clear()
-        self.blocked_axes = set()
-        axes = self.device.capabilities(absinfo=False).get(self.ecodes.EV_ABS, [])
-        for code in (self.ecodes.ABS_X, self.ecodes.ABS_Y, self.ecodes.ABS_HAT0X, self.ecodes.ABS_HAT0Y):
-            if code in axes:
-                info = self.device.absinfo(code)
-                if code in (self.ecodes.ABS_HAT0X, self.ecodes.ABS_HAT0Y):
-                    held = info.value != 0
-                else:
-                    held = abs(self._axis_value(self.device, code)) > .35
-                if held:
-                    self.blocked_axes.add(code)
-        self.direction = (0, 0)
-        self.repeat_frames = 0
+        self.blocked_keys = set(device.active_keys())
+        self.blocked_axes.clear()
+        ec = self.ecodes
+        for code in (ec.ABS_X, ec.ABS_Y, ec.ABS_RY):
+            if code in axes and abs(self._axis_value(device, code)) > .35:
+                self.blocked_axes.add(code)
+        for code in (ec.ABS_HAT0X, ec.ABS_HAT0Y):
+            if code in axes and device.absinfo(code).value:
+                self.blocked_axes.add(code)
 
     def release(self) -> None:
         self.capture_enabled = False
-        self.dpad_pressed.clear()
-        if self.device is not None and self.grabbed:
+        device, self.device = self.device, None
+        self.grabbed = False
+        # Closing the descriptor releases the kernel grab even during unplug.
+        if device is not None:
             try:
-                self.device.ungrab()
+                device.close()
             except OSError:
                 pass
-            self.grabbed = False
+        if self.desktop is not None:
+            self.desktop.release_buttons()
+        self.pressed.clear()
+        self.dpad_pressed.clear()
+        self.right_y = 0.0
+        self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
         self.direction = (0, 0)
         self.repeat_frames = 0
 
@@ -215,27 +193,12 @@ class Controller(QObject):
 
     def suspend_for_resync(self) -> None:
         self.resyncing = True
-        self._close_device()
+        self.release()
 
     def resume_after_resync(self) -> None:
         self.resyncing = False
         self.scan_frames = 59
         self.timer.start()
-
-    def _close_device(self) -> None:
-        if self.desktop is not None:
-            self.desktop.release_buttons()
-        self.pressed.clear()
-        self.right_y = 0.0
-        if self.device is not None:
-            self.release()
-            try:
-                self.device.close()
-            except OSError:
-                pass
-        self.device = None
-        self.direction = (0, 0)
-        self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
 
     def poll(self) -> None:
         if self.missing_module or self.resyncing or not self.capture_enabled:
@@ -246,28 +209,11 @@ class Controller(QObject):
                 self.scan_frames = 0
                 self._find_xbox()
             return
+        device = self.device
         try:
-            if self.waiting_for_neutral:
-                # Consume the closing gesture until every button and axis is released.
-                try:
-                    while True:
-                        list(self.device.read())
-                except BlockingIOError:
-                    pass
-                keys = self.device.active_keys()
-                x = self._axis_value(self.device, self.ecodes.ABS_X)
-                y = self._axis_value(self.device, self.ecodes.ABS_Y)
-                axes = self.device.capabilities(absinfo=False).get(self.ecodes.EV_ABS, [])
-                hats = [self.device.absinfo(code).value for code in (self.ecodes.ABS_HAT0X, self.ecodes.ABS_HAT0Y) if code in axes]
-                if keys or abs(x) > .35 or abs(y) > .35 or any(hats):
-                    self.neutral_since = None
-                elif self.neutral_since is None:
-                    self.neutral_since = time.monotonic()
-                elif time.monotonic() - self.neutral_since >= .25:
-                    self.waiting_for_neutral = False
-                    self.axes = {"x": x, "y": y, "hat_x": 0, "hat_y": 0}
-                return
-            for event in self.device.read():
+            for event in device.read():
+                if self.device is not device:
+                    return
                 if event.type == self.ecodes.EV_KEY and event.code in self.blocked_keys:
                     if event.value == 0:
                         self.blocked_keys.discard(event.code)
@@ -342,13 +288,15 @@ class Controller(QObject):
         except BlockingIOError:
             pass
         except OSError as exc:
-            self.unavailable.emit(f"Se perdió la conexión con el mando: {exc}")
-            self._close_device()
+            if self.device is not device:
+                return
+            self.release()
             self.capture_enabled = True
             self.scan_frames = 59
+            self.unavailable.emit(f"Se perdió la conexión con el mando: {exc}")
             return
 
-        if not self.grabbed:
+        if self.device is not device:
             return
         x, y = self.axes["x"], self.axes["y"]
         hx, hy = self.axes["hat_x"], self.axes["hat_y"]
@@ -384,6 +332,4 @@ class Controller(QObject):
 
     def close(self) -> None:
         self.timer.stop()
-        if self.desktop is not None:
-            self.desktop.close()
-        self._close_device()
+        self.leave_desktop()

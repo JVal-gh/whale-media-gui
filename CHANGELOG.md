@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.11.1
+
+### English
+
+- Close the controller descriptor on handoff, retry after disconnect or contention, and ignore controls held through the return.
+- Keep a single pending session handoff. Reopen Whale once when the request is missing or invalid.
+- Move slow queries off the UI thread, improve application recovery and menu construction, and reduce particle paint CPU time.
+- Verified controller regressions, nested XFCE, simulated Cage exits and all three menu variants in VNC. Physical controller handoffs remain pending.
+
+### Español
+
+- Cierra el descriptor del mando al cederlo, reintenta tras desconexión o contención e ignora los controles que siguen pulsados al regresar.
+- Mantiene una sola transición pendiente y vuelve a abrir Whale una vez si la solicitud falta o es inválida.
+- Separa las consultas lentas del hilo de interfaz, mejora la recuperación de aplicaciones y la construcción de menús, y reduce el coste de pintado de partículas.
+- Verificado en VNC con regresiones del mando, XFCE anidado, salidas simuladas de Cage y los tres modos de menú. Queda pendiente el traspaso con el mando físico.
+
 ## v0.0.11
 
 ### English
