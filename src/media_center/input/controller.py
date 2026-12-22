@@ -5,6 +5,7 @@ import glob
 import json
 import os
 from pathlib import Path
+from ..handoff import controller_policy
 from .desktop import DesktopInput
 
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
@@ -24,7 +25,7 @@ class Controller(QObject):
     keyboard_delete = Signal()
     keyboard_accept = Signal()
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None, *, capture_allowed: bool | None = None):
         super().__init__(parent)
         self.evdev = None
         self.ecodes = None
@@ -46,7 +47,15 @@ class Controller(QObject):
         self.resyncing = False
         self.direction = (0, 0)
         self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
+        self.capture_allowed = (controller_policy(os.environ) == "enabled"
+                                if capture_allowed is None else capture_allowed)
         self.missing_module = False
+        self.timer = QTimer(self)
+        self.timer.setInterval(16)
+        self.timer.timeout.connect(self.poll)
+        if not self.capture_allowed:
+            return
+
         try:
             import evdev
             from evdev import ecodes
@@ -58,13 +67,10 @@ class Controller(QObject):
         except ImportError:
             self.missing_module = True
             self.unavailable.emit("Falta python3-evdev; no se puede capturar el mando en exclusiva.")
-        self.timer = QTimer(self)
-        self.timer.setInterval(16)
-        self.timer.timeout.connect(self.poll)
         self.timer.start()
 
     def _find_xbox(self) -> None:
-        if self.evdev is None:
+        if not self.capture_allowed or self.evdev is None:
             return
         ec = self.ecodes
         # Debian's python3-evdev may expose list_devices() without the
@@ -125,7 +131,7 @@ class Controller(QObject):
         return f"No se pudo capturar el mando Xbox: {exc}"
 
     def acquire(self) -> bool:
-        if self.resyncing or self.missing_module:
+        if not self.capture_allowed or self.resyncing or self.missing_module:
             return False
         self.capture_enabled = True
         if self.device is None:
@@ -177,9 +183,8 @@ class Controller(QObject):
             self.unavailable.emit(str(exc))
             return False
         self.pressed.clear()
-        if not self.acquire():
+        if self.capture_allowed and not self.acquire():
             # Keep desktop mode armed while the controller is switched off.
-            self.capture_enabled = True
             self.scan_frames = 59
         return True
 
@@ -198,10 +203,11 @@ class Controller(QObject):
     def resume_after_resync(self) -> None:
         self.resyncing = False
         self.scan_frames = 59
-        self.timer.start()
+        if self.capture_allowed:
+            self.timer.start()
 
     def poll(self) -> None:
-        if self.missing_module or self.resyncing or not self.capture_enabled:
+        if not self.capture_allowed or self.missing_module or self.resyncing or not self.capture_enabled:
             return
         if self.device is None:
             self.scan_frames += 1

@@ -14,14 +14,17 @@ import sys
 import tempfile
 
 from .handoff import (
-    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
-    RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
+    RESTART_EXIT_STATUS, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
+    SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
+from .session_processes import SessionCleanupFailed, session_descendants
 from .xfce_session import XfceSession
 
 
 LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
+HEARTBEAT_TIMEOUT = 30
 LIGHTDM_START_TIMEOUT = 20
 LIGHTDM_STATUS = ("/usr/bin/systemctl", "is-active", "--quiet", "lightdm.service")
 LIGHTDM_START = ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "start", "lightdm.service")
@@ -97,11 +100,23 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
                 stop_child(child, label)
                 raise StartupFailed(f"Process exited before showing a window (status {child.returncode})")
             LOG.info("%s displayed its window", label)
+            while True:
+                readable, _, _ = select.select([ready_fd], [], [], HEARTBEAT_TIMEOUT)
+                if not readable:
+                    LOG.error("%s stopped responding", label)
+                    stop_child(child, label)
+                    return 124
+                if not os.read(ready_fd, 4096):
+                    # Older clients close the pipe after reporting readiness.
+                    break
         result = child.wait()
     except ShutdownRequested as shutdown:
         for signum in watched:
             signal.signal(signum, signal.SIG_IGN)
         LOG.info("Stopping %s after %s", label, signal.Signals(shutdown.signum).name)
+        stop_child(child, label)
+        raise
+    except BaseException:
         stop_child(child, label)
         raise
     finally:
@@ -113,7 +128,7 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
     if result == 0:
         LOG.info("%s exited normally", label)
         return 0
-    if result == handoff_status:
+    if result == handoff_status or result == RESTART_EXIT_STATUS:
         LOG.info("%s requested a session handoff", label)
         return result
     if result < 0:
@@ -121,6 +136,17 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
         return 128 - result
     LOG.error("%s exited with status %s", label, result)
     return result
+
+
+def supervise_whale(command, label, *, env=None, **options) -> int:
+    child_env = dict(os.environ if env is None else env)
+    child_env[SUPERVISED_ENV] = "1"
+    child_env[CONTROLLER_POLICY_ENV] = controller_policy(child_env)
+    while True:
+        result = supervise(command, label, env=child_env, **options)
+        if result != RESTART_EXIT_STATUS:
+            return result
+        LOG.info("Restarting %s after a settings change", label)
 
 
 def restore_lightdm() -> int:
@@ -144,13 +170,18 @@ def restore_lightdm() -> int:
 
 def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery: X11Recovery | None = None) -> int:
     if recovery is None:
-        return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
+        return supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
     for attempt in range(recovery.retries + 1):
         try:
-            return supervise(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
-                             startup_timeout=recovery.timeout)
+            result = supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
+                               startup_timeout=recovery.timeout)
         except StartupFailed as error:
             LOG.warning("EGLFS startup attempt %s/%s failed: %s", attempt + 1, recovery.retries + 1, error)
+            continue
+        if result == 0 or result == handoff_status:
+            return result
+        LOG.warning("EGLFS attempt %s/%s ended unexpectedly with status %s",
+                    attempt + 1, recovery.retries + 1, result)
 
     fallback_env = dict(os.environ if env is None else env)
     if not fallback_env.get("DISPLAY"):
@@ -162,7 +193,9 @@ def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery:
         fallback_env[X11_RECOVERY_ENV] = "1"
         LOG.warning("Recovering Whale on X11 display %s", fallback_env["DISPLAY"])
         try:
-            return supervise(recovery.command, "Whale on xcb", env=fallback_env, startup_timeout=recovery.timeout)
+            result = supervise_whale(recovery.command, "Whale on xcb", env=fallback_env, startup_timeout=recovery.timeout)
+            if result == 0 or not recovery.recover_lightdm:
+                return result
         except StartupFailed as error:
             LOG.error("X11 recovery failed: %s", error)
     return restore_lightdm() if recovery.recover_lightdm else 1
@@ -176,15 +209,21 @@ def moonlight_cage_launch() -> tuple[list[str], dict[str, str]]:
     ]
     cage_env = os.environ.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "QT_QPA_PLATFORM",
-                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
+                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, CONTROLLER_POLICY_ENV,
+                REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
         cage_env.pop(key, None)
     cage_env.setdefault("LIBSEAT_BACKEND", "logind")
     return cage_command, cage_env
 
 
+def supervise_session(command, label, **options) -> int:
+    with session_descendants(STOP_TIMEOUT):
+        return supervise(command, label, **options)
+
+
 def run_moonlight() -> int:
     command, env = moonlight_cage_launch()
-    return supervise(command, "Moonlight on Cage", env=env)
+    return supervise_session(command, "Moonlight on Cage", env=env)
 
 
 def run_action(actions, action: str) -> int:
@@ -195,10 +234,11 @@ def run_action(actions, action: str) -> int:
         return 1
 
 
-def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None) -> int:
+def run_session_handoffs(whale_command: list[str], platform: str, actions, recovery=None, *, env=None) -> int:
     with tempfile.TemporaryDirectory(prefix="whale-handoff-") as directory:
         request = Path(directory) / "session.json"
-        whale_env = os.environ | {REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)}
+        whale_env = dict(os.environ if env is None else env)
+        whale_env.update({REQUEST_PATH_ENV: str(request), ACTIONS_ENV: ",".join(actions)})
         whale_env.pop(RETURN_TILE_ENV, None)
         whale_env.pop(RETURN_ERROR_ENV, None)
         returning_from_failsafe = False
@@ -206,13 +246,16 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
         while True:
             if returning_from_failsafe:
                 try:
-                    result = supervise(
+                    result = supervise_whale(
                         whale_command, f"Whale on {platform}", env=whale_env,
                         handoff_status=HANDOFF_EXIT_STATUS,
                         startup_timeout=recovery.timeout if recovery else 15,
                     )
                 except StartupFailed as error:
-                    LOG.warning("Original mode could not display Whale: %s. Reopening X11-Fallback", error)
+                    LOG.warning("Original mode could not display Whale: %s", error)
+                    result = 1
+                if result not in (0, HANDOFF_EXIT_STATUS):
+                    LOG.warning("Original mode failed. Reopening X11-Fallback")
                     result = run_action(actions, "failsafe")
                     if result == RETURN_FROM_FAILSAFE_STATUS:
                         continue
@@ -224,7 +267,7 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
                 result = launch_eglfs(whale_command, env=whale_env, handoff_status=HANDOFF_EXIT_STATUS,
                                       recovery=recovery)
             else:
-                result = supervise(whale_command, "Whale on xcb", env=whale_env,
+                result = supervise_whale(whale_command, "Whale on xcb", env=whale_env,
                                    handoff_status=HANDOFF_EXIT_STATUS)
             if result != HANDOFF_EXIT_STATUS:
                 return result
@@ -314,21 +357,25 @@ def main(argv: list[str] | None = None) -> int:
                 xfce = XfceSession(nested=args.xfce_nested)
             except ValueError as error:
                 parser.error(str(error))
-            actions["xfce"] = lambda: xfce.run(supervise)
-            actions["volumes"] = lambda: xfce.run(supervise, volumes=True)
-            actions["failsafe"] = lambda: xfce.run(supervise, failsafe=x11_command)
+            actions["xfce"] = lambda: xfce.run(supervise_session)
+            actions["volumes"] = lambda: xfce.run(supervise_session, volumes=True)
+            actions["failsafe"] = lambda: xfce.run(supervise_session, failsafe=x11_command)
         elif recovery and os.environ.get("DISPLAY"):
-            actions["failsafe"] = lambda: supervise(
+            actions["failsafe"] = lambda: supervise_whale(
                 x11_command, "Whale X11 failsafe", env=os.environ | {X11_FAILSAFE_ENV: "1"},
                 handoff_status=RETURN_FROM_FAILSAFE_STATUS,
             )
         if actions:
-            return run_session_handoffs(command, args.platform, actions, recovery)
+            env = os.environ | {CONTROLLER_POLICY_ENV: "disabled"} if args.xfce_nested else None
+            return run_session_handoffs(command, args.platform, actions, recovery, env=env)
         if args.platform == "eglfs":
             return launch_eglfs(command, recovery=recovery)
-        return supervise(command, f"Whale on {args.platform}")
+        return supervise_whale(command, f"Whale on {args.platform}")
     except ShutdownRequested as shutdown:
         return 128 + shutdown.signum
+    except SessionCleanupFailed as error:
+        LOG.error("External session cleanup failed: %s", error)
+        return 1
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import sys
 import time
 
 from PySide6.QtCore import (
-    QAbstractAnimation, QEasingCurve, QEvent, QProcess, QPoint, QRectF, QPropertyAnimation, QSettings, Qt,
+    QAbstractAnimation, QEasingCurve, QEvent, QProcess, QProcessEnvironment, QPoint, QRectF, QPropertyAnimation, QSaveFile, QSettings, Qt, QIODevice,
     QTimer, QVariantAnimation, Signal, QRect, QSize,
 )
 from PySide6.QtGui import QColor, QPainter, QPen, QPalette, QPixmap
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..input.controller import Controller
 from ..handoff import (
-    ACTIONS_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RETURN_ERROR_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
     RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
@@ -370,9 +370,15 @@ def load_tile_catalog(config) -> list[dict]:
 def save_tile_catalog(items: list[dict]) -> None:
     path = tile_catalog_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps({"version": 1, "tiles": items}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
+    data = (json.dumps({"version": 1, "tiles": items}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    output = QSaveFile(str(path))
+    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(output.errorString())
+    if output.write(data) != len(data):
+        output.cancelWriting()
+        raise OSError(output.errorString())
+    if not output.commit():
+        raise OSError(output.errorString())
 
 STANDARD_TILE_SIZE = (260, 190)
 SELECTED_TILE_SIZE = (420, 300)
@@ -472,7 +478,7 @@ class CarouselTile(MediaCard):
         outline = QColor(accent_color() if focused else "#667389")
         def blend(color, target):
             return QColor(*(round(a + (b-a)*self.gold_amount) for a,b in
-                            zip(color.getRgb()[:3], QColor(target).getRgb()[:3])))
+                            zip(color.getRgb(), QColor(target).getRgb())))
         fill = blend(fill, "#55401b")
         outline = blend(outline, "#ffd36b")
         width = 4 if focused else 3
@@ -1981,21 +1987,20 @@ class ThemeOptionsDialog(QDialog):
         self.apply_color()
 
     def apply_color(self):
-        import os
-        import sys
-        import re
         color = self.hex_color.text().strip()
         if self.color_error.text() or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             return
-        QSettings("MediaCenter", "MediaCenterUI").setValue("accent", color)
-        QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("accent", color)
+        settings.sync()
+        self.parent().restart_interface()
 
     def apply_language(self) -> None:
         language = "en" if self.language_list.currentRow() == 1 else "es"
-        QSettings("MediaCenter", "MediaCenterUI").setValue("language", language)
-        import os
-        import sys
-        QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("language", language)
+        settings.sync()
+        self.parent().restart_interface()
 
     def keyPressEvent(self, event) -> None:
         keymap = {
@@ -2224,7 +2229,7 @@ class PowerConfirmationDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, capture_allowed: bool | None = None):
         super().__init__()
         self.native_display = QApplication.platformName() == "eglfs"
         self.cursor_visibility = CursorVisibility(enabled=not self.native_display)
@@ -2287,7 +2292,7 @@ class MainWindow(QMainWindow):
         self.service = ApplicationService(config, self)
         self.service.failed.connect(self.show_error)
         self.service.returned.connect(self.on_moonlight_return)
-        self.controller = Controller(self)
+        self.controller = Controller(self, capture_allowed=capture_allowed)
         self.controller.fast_repeat = lambda: (
             self.options_dialog is not None and self.options_dialog.isVisible()
             and self.options_dialog.pages.currentWidget() is self.options_dialog.color_page
@@ -2608,6 +2613,9 @@ class MainWindow(QMainWindow):
         self._render_controller_identity()
 
     def resync_controller(self) -> None:
+        if not self.controller.capture_allowed:
+            self.show_runtime_notice("El mando está desactivado en esta sesión.")
+            return
         self.resync_panel.confirm_page()
         self.resync_panel.setGeometry(self.centralWidget().geometry())
         self.resync_panel.show()
@@ -2616,6 +2624,8 @@ class MainWindow(QMainWindow):
         self.resync_panel.setFocus()
 
     def start_controller_resync(self) -> None:
+        if not self.controller.capture_allowed or self._handoff_pending:
+            return
         if not hasattr(self, "controller_resync"):
             self.controller_resync = ControllerResync(self)
             self.controller_resync.progress.connect(self.resync_panel.progress)
@@ -2628,6 +2638,8 @@ class MainWindow(QMainWindow):
         self.controller_resync.start(address)
 
     def _controller_resync_finished(self, success, message, address):
+        if self._handoff_pending:
+            return
         if success:
             QSettings("MediaCenter", "MediaCenterUI").setValue("controller/address", address)
         self.controller.resume_after_resync()
@@ -2890,6 +2902,13 @@ class MainWindow(QMainWindow):
         self.controller.release()
         QTimer.singleShot(0, self._finish_session_handoff)
         return True
+
+    def restart_interface(self) -> None:
+        if self._handoff_pending:
+            return
+        self._handoff_pending = True
+        self.controller.release()
+        QTimer.singleShot(0, lambda: self._finish_session_handoff(RESTART_EXIT_STATUS))
 
     def _finish_session_handoff(self, status: int = HANDOFF_EXIT_STATUS) -> None:
         self._close_confirmed = True
@@ -3674,6 +3693,9 @@ class MainWindow(QMainWindow):
         self.volume_process = QProcess(self)
         self.volume_process.finished.connect(self._volume_configurator_finished)
         self.volume_process.errorOccurred.connect(self._volume_configurator_error)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert(CONTROLLER_POLICY_ENV, "enabled" if self.controller.capture_allowed else "disabled")
+        self.volume_process.setProcessEnvironment(env)
         self.volume_process.start(sys.executable, list(VOLUME_ARGS))
 
     def open_x11_failsafe(self) -> None:
@@ -3740,9 +3762,7 @@ class MainWindow(QMainWindow):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"order": [item["name"] for item in self.tile_catalog]},
                                        ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            import os
-            import sys
-            QTimer.singleShot(0, lambda: os.execv(sys.executable, [sys.executable, "-m", "media_center", *sys.argv[1:]]))
+            self.restart_interface()
 
     def request_power_action(self, action: str) -> None:
         if self.power_dialog is None:
