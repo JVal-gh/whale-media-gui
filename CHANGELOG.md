@@ -1,5 +1,29 @@
 # Changelog / Historial
 
+## v0.0.13
+
+### English
+
+- Replace Cage with `labwc` 0.8.3 plus a minimal Wayland top bar (`kiosk_bar`) and `cog` for `--web-kiosk` sessions with persistent SQLite cookies. Isolate D-Bus/portal env vars so Jellyfin opens cleanly on TV.
+- Validate Moonlight over `labwc` (VA-API HEVC 10-bit) and clean Silent Handoff on `tty3` with XFCE (no console output or cursor).
+- Synchronize Qt before closing on supervised handoff so the final black curtain frame is exact (`test-ui-stability.py` 15/15 PASS across `classic`, `widget` and `quick`).
+- Create the About options subpage on first visit, lowering initial Options open time (`classic` 211→170 ms, `widget` 200→172 ms, `quick` 228→156 ms).
+- Freeze QML carousel strip motion while `suspend_visuals()` is active (`quick_carousel.qml`, `main_window.py`). Verified with `test-tile-catalog.py` 13/13, `test-ui-stability.py` 15/15 and 5 cycles on physical `eglfs`/`eglfs_kms`.
+- Add performance benchmarking scripts (`bench-0013*.py`) and the WPE/Cog audit module (`wpe_audit/`).
+
+Pending: remove ~25 s D-Bus `org.freedesktop.portal.FileChooser` timeout in Moonlight Flatpak, physical LightDM recovery, 4K60/input validation for WPE/Cog, and upcoming UI tasks (hide cursor in Whale, responsive WebKit/Cog and `kiosk_bar`, shutdown/reboot in gear menu, Xbox detection in `Ctrl+Alt+M`).
+
+### Español
+
+- Sustituye Cage por `labwc` 0.8.3 junto a una barra superior Wayland minimalista (`kiosk_bar`) y `cog` para sesiones `--web-kiosk` con cookies SQLite persistentes. Aísla variables de D-Bus/portal para que Jellyfin abra correctamente en la TV.
+- Valida Moonlight sobre `labwc` (VA-API HEVC 10-bit) y Silent Handoff limpio en `tty3` con XFCE (sin salida de consola ni cursor).
+- Sincroniza Qt antes de cerrar en los traspasos supervisados para garantizar un último fotograma negro exacto (`test-ui-stability.py` 15/15 PASS en `classic`, `widget` y `quick`).
+- Crea la subpágina «Acerca de» en la primera visita, reduciendo el tiempo de apertura inicial de Opciones (`classic` 211→170 ms, `widget` 200→172 ms, `quick` 228→156 ms).
+- Congela el movimiento de la cinta QML mientras `suspend_visuals()` está activo (`quick_carousel.qml`, `main_window.py`). Verificado con `test-tile-catalog.py` 13/13, `test-ui-stability.py` 15/15 y 5 ciclos en `eglfs`/`eglfs_kms` físico.
+- Añade los scripts de medición de rendimiento (`bench-0013*.py`) y el módulo de auditoría WPE/Cog (`wpe_audit/`).
+
+Pendiente: quitar el retardo de ~25 s por timeout D-Bus `org.freedesktop.portal.FileChooser` en Moonlight Flatpak, recuperación física de LightDM, validación 4K60/entrada de WPE/Cog y próximas tareas de interfaz (ocultar cursor en Whale, responsive de WebKit/Cog y `kiosk_bar`, apagar/reiniciar en el menú del engranaje y detección del mando Xbox en `Ctrl+Alt+M`).
+
 ## v0.0.11.3
 
 ### English

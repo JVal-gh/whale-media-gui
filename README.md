@@ -6,7 +6,7 @@
 
 [Version 0.0.11](CHANGELOG.md#v0011) adds [native EGLFS login](docs/NATIVE_LOGIN.md) on tty3 with optional automatic login and a return path to LightDM. The previous main branch remains available as `legacy`.
 
-[Prerelease 0.0.11.3](CHANGELOG.md#v00113) adds conflict detection for tile edits, restores focus by tile ID and fades to black before supervised handoffs. Physical EGLFS and Xbox validation is pending.
+[Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
 The current `refactor/stability` branch adds exclusive ownership of the physical EGLFS output, recovery after startup, cleanup of XFCE and Cage descendants, and controller capture policies for each session. Controller discovery skips unrelated devices through sysfs. In the NUC test without an accessible Xbox controller, the 95th-percentile scan time fell from 52.052 ms to 1.686 ms. See the [supervisor guide](docs/SUPERVISOR.md) for the test conditions and [native login guide](docs/NATIVE_LOGIN.md) for setup and recovery.
 
