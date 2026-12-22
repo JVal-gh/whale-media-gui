@@ -7,19 +7,21 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from PySide6.QtCore import QCoreApplication
 from evdev import ecodes as ec
 
 from media_center import supervisor, xfce_session
 from media_center.handoff import (
-    CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
+    CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, PHYSICAL_OUTPUT_BUSY_STATUS, REQUEST_PATH_ENV,
+    RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
     RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, SUPERVISED_ENV, controller_policy, take_controller_permission,
 )
-from media_center.input.controller import Controller
+from media_center.input.controller import Controller, possible_xbox
 
 
 class ControllerTests(unittest.TestCase):
@@ -50,6 +52,43 @@ class ControllerTests(unittest.TestCase):
         settings = patch("media_center.input.controller.QSettings")
         settings.start().return_value.value.return_value = ""
         self.addCleanup(settings.stop)
+
+    def test_sysfs_filters_known_non_xbox_but_keeps_supported_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = [
+                ("keyboard", "1234", "USB keyboard"),
+                ("usb", "045e", "USB controller"),
+                ("bluetooth", "028e", "Xbox Wireless Controller"),
+                ("missing", None, None),
+            ]
+            for name, vendor, device_name in entries:
+                if vendor is not None:
+                    device = root / name / "device"
+                    (device / "id").mkdir(parents=True)
+                    (device / "id" / "vendor").write_text(vendor)
+                    (device / "name").write_text(device_name)
+            with patch("media_center.input.controller.SYS_INPUT", root):
+                self.assertEqual(
+                    [possible_xbox("/dev/input/" + name) for name, _, _ in entries],
+                    [False, True, True, True],
+                )
+            with (patch("media_center.input.controller.SYS_INPUT", root),
+                  patch("media_center.input.controller.glob.glob",
+                        return_value=["/dev/input/" + name for name, _, _ in entries])):
+                self.assertTrue(self.controller.acquire())
+            self.factory.assert_called_once_with("/dev/input/bluetooth")
+
+    def test_cached_path_is_revalidated_and_a_reconnected_device_is_found(self):
+        paths = ["/dev/input/event1", "/dev/input/event8"]
+        with (patch("media_center.input.controller.glob.glob", return_value=paths),
+              patch("media_center.input.controller.possible_xbox", return_value=True),
+              patch("media_center.input.controller.Path.read_text", side_effect=FileNotFoundError)):
+            self.controller.last_device_path = paths[1]
+            self.factory.side_effect = [OSError(errno.ENODEV, "reconnected elsewhere"), self.device]
+            self.assertTrue(self.controller.acquire())
+        self.assertEqual([call.args[0] for call in self.factory.call_args_list], paths[::-1])
+        self.assertEqual(self.controller.last_device_path, paths[0])
 
     def test_release_closes_descriptor_and_clears_input(self):
         self.assertTrue(self.controller.acquire())
@@ -139,6 +178,88 @@ class ControllerTests(unittest.TestCase):
             scan.assert_not_called()
         self.assertFalse(controller.capture_enabled)
         self.assertFalse(controller.timer.isActive())
+
+
+class PhysicalOutputTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.lock_path = Path(directory.name) / "physical.lock"
+        lock = patch.object(supervisor, "PHYSICAL_LOCK_PATH", self.lock_path)
+        lock.start()
+        self.addCleanup(lock.stop)
+
+    def test_physical_lock_is_held_during_the_session_and_released_after_exit(self):
+        def run(*_args, **_kwargs):
+            with self.assertRaises(supervisor.PhysicalOutputBusy):
+                with supervisor.physical_output_lock():
+                    self.fail("another supervisor acquired the physical lock")
+            return 0
+
+        with patch.object(supervisor, "run_session_handoffs", side_effect=run), patch.object(supervisor, "XfceSession"):
+            self.assertEqual(supervisor.main(["--platform", "eglfs", "--xfce-on-demand"]), 0)
+        with supervisor.physical_output_lock():
+            with patch.object(supervisor, "launch_eglfs") as launch:
+                self.assertEqual(supervisor.main(["--platform", "eglfs"]), PHYSICAL_OUTPUT_BUSY_STATUS)
+            launch.assert_not_called()
+
+    def test_contending_native_launcher_does_not_change_keyboard_mode(self):
+        with (supervisor.physical_output_lock(), patch.dict(os.environ, {"XDG_VTNR": "3"}),
+              patch.object(supervisor, "native_keyboard_mode", return_value=MagicMock()) as keyboard,
+              patch.object(supervisor, "launch_eglfs") as launch):
+            self.assertEqual(
+                supervisor.main(["--platform", "eglfs", "--prepare-tty3"]), PHYSICAL_OUTPUT_BUSY_STATUS,
+            )
+        keyboard.return_value.__enter__.assert_not_called()
+        launch.assert_not_called()
+
+    def test_virtual_supervisors_do_not_take_the_physical_lock(self):
+        with (supervisor.physical_output_lock(), patch.dict(os.environ, {"DISPLAY": ":2"}),
+              patch.object(supervisor, "supervise_whale", return_value=0) as run,
+              patch.object(supervisor, "run_session_handoffs", return_value=0) as nested,
+              patch.object(supervisor, "XfceSession")):
+            self.assertEqual(supervisor.main(["--platform", "xcb"]), 0)
+            self.assertEqual(supervisor.main(["--platform", "xcb", "--xfce-nested"]), 0)
+        run.assert_called_once()
+        nested.assert_called_once()
+
+    def test_killing_owner_releases_lock_while_spawned_child_remains(self):
+        marker = self.lock_path.with_suffix(".child")
+        holder_code = """
+import subprocess, sys
+from pathlib import Path
+from media_center import supervisor
+
+supervisor.PHYSICAL_LOCK_PATH = Path(sys.argv[1])
+with supervisor.physical_output_lock():
+    child_code = (
+        "import os, sys, time; from pathlib import Path; "
+        "target = Path(sys.argv[1]); tmp = target.with_suffix('.tmp'); "
+        "tmp.write_text(str(os.getpid())); tmp.replace(target); time.sleep(8)"
+    )
+    child, _ = supervisor.spawn_child([sys.executable, "-c", child_code, sys.argv[2]], None, False)
+    child.wait()
+"""
+        with subprocess.Popen([sys.executable, "-c", holder_code, str(self.lock_path), str(marker)]) as holder:
+            try:
+
+                deadline = time.monotonic() + 5
+                while not marker.is_file() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                self.assertTrue(marker.exists())
+                child_pid = int(marker.read_text())
+                self.addCleanup(os.kill, child_pid, 15)
+                with self.assertRaises(supervisor.PhysicalOutputBusy):
+                    with supervisor.physical_output_lock():
+                        pass
+                holder.kill()
+                holder.wait(timeout=5)
+                self.assertTrue(Path(f"/proc/{child_pid}").exists())
+                with supervisor.physical_output_lock():
+                    self.assertTrue(self.lock_path.exists())
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
 
 
 class SupervisorTests(unittest.TestCase):

@@ -1,7 +1,9 @@
 """Run one Whale instance in the current graphical session."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+import fcntl
 import json
 import logging
 import os
@@ -9,13 +11,14 @@ from pathlib import Path
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 
 from .handoff import (
     ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
-    RESTART_EXIT_STATUS, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
+    PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
 from .session_processes import SessionCleanupFailed, session_descendants
@@ -25,7 +28,9 @@ from .xfce_session import XfceSession
 LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
 HEARTBEAT_TIMEOUT = 30
+PHYSICAL_LOCK_PATH = Path("/run/lock/whale-eglfs.lock")
 LIGHTDM_START_TIMEOUT = 20
+NATIVE_KEYBOARD_MODE = ("/usr/bin/sudo", "-n", "/usr/bin/kbd_mode", "-f", "-u", "-C", "/dev/tty3")
 LIGHTDM_STATUS = ("/usr/bin/systemctl", "is-active", "--quiet", "lightdm.service")
 LIGHTDM_START = ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "start", "lightdm.service")
 
@@ -37,6 +42,47 @@ class ShutdownRequested(Exception):
 
 class StartupFailed(Exception):
     pass
+
+
+class PhysicalOutputBusy(Exception):
+    pass
+
+
+@contextmanager
+def physical_output_lock():
+    # Keep one host-wide inode for the native seat, including its X11 and Cage handoffs.
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        try:
+            fd = os.open(PHYSICAL_LOCK_PATH, flags)
+        except FileNotFoundError:
+            try:
+                fd = os.open(PHYSICAL_LOCK_PATH, flags | os.O_CREAT | os.O_EXCL, 0o644)
+            except FileExistsError:
+                fd = os.open(PHYSICAL_LOCK_PATH, flags)
+    except OSError as error:
+        raise PhysicalOutputBusy(f"Cannot open the physical output lock: {error}") from error
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PhysicalOutputBusy("The physical output lock is not a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise PhysicalOutputBusy("Another Whale supervisor owns the physical output") from error
+        except OSError as error:
+            raise PhysicalOutputBusy(f"Cannot lock the physical output: {error}") from error
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def native_keyboard_mode():
+    subprocess.run(NATIVE_KEYBOARD_MODE, check=True)
+    try:
+        yield
+    finally:
+        subprocess.run(NATIVE_KEYBOARD_MODE, check=True)
 
 
 @dataclass(frozen=True)
@@ -311,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=("xcb", "eglfs"), default="xcb")
     parser.add_argument("--config", help="Path to Whale's TOML configuration")
+    parser.add_argument("--prepare-tty3", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--moonlight-cage", action="store_true", help="Enable the experimental Moonlight handoff from EGLFS")
     xfce_options = parser.add_mutually_exclusive_group()
     xfce_options.add_argument("--xfce-on-demand", action="store_true", help="Enable the XFCE desktop from a local EGLFS session")
@@ -325,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.platform == "xcb" and not os.environ.get("DISPLAY"):
         LOG.error("X11 requires DISPLAY from an active graphical session")
         return 2
+    if args.prepare_tty3 and (args.platform != "eglfs" or os.environ.get("XDG_VTNR") != "3"):
+        parser.error("--prepare-tty3 requires native EGLFS on tty3")
     if args.fallback_x11 and args.platform != "eglfs":
         parser.error("--fallback-x11 requires --platform eglfs")
     if args.recover_lightdm and not args.fallback_x11:
@@ -365,14 +414,23 @@ def main(argv: list[str] | None = None) -> int:
                 x11_command, "Whale X11 failsafe", env=os.environ | {X11_FAILSAFE_ENV: "1"},
                 handoff_status=RETURN_FROM_FAILSAFE_STATUS,
             )
-        if actions:
-            env = os.environ | {CONTROLLER_POLICY_ENV: "disabled"} if args.xfce_nested else None
-            return run_session_handoffs(command, args.platform, actions, recovery, env=env)
-        if args.platform == "eglfs":
-            return launch_eglfs(command, recovery=recovery)
-        return supervise_whale(command, f"Whale on {args.platform}")
+        output = physical_output_lock() if args.platform == "eglfs" else nullcontext()
+        keyboard = native_keyboard_mode() if args.prepare_tty3 else nullcontext()
+        with output, keyboard:
+            if actions:
+                env = os.environ | {CONTROLLER_POLICY_ENV: "disabled"} if args.xfce_nested else None
+                return run_session_handoffs(command, args.platform, actions, recovery, env=env)
+            if args.platform == "eglfs":
+                return launch_eglfs(command, recovery=recovery)
+            return supervise_whale(command, f"Whale on {args.platform}")
+    except PhysicalOutputBusy as error:
+        LOG.error("%s", error)
+        return PHYSICAL_OUTPUT_BUSY_STATUS
     except ShutdownRequested as shutdown:
         return 128 + shutdown.signum
+    except subprocess.CalledProcessError as error:
+        LOG.error("Unable to set the tty3 keyboard mode: %s", error)
+        return 1
     except SessionCleanupFailed as error:
         LOG.error("External session cleanup failed: %s", error)
         return 1

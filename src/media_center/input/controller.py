@@ -5,10 +5,28 @@ import glob
 import json
 import os
 from pathlib import Path
+
+from PySide6.QtCore import QObject, QSettings, QTimer, Signal
+
 from ..handoff import controller_policy
 from .desktop import DesktopInput
 
-from PySide6.QtCore import QObject, QSettings, QTimer, Signal
+
+SYS_INPUT = Path("/sys/class/input")
+
+
+def possible_xbox(path: str) -> bool:
+    device = SYS_INPUT / Path(path).name / "device"
+    try:
+        # Keep the same name/vendor rules as the evdev verification. If sysfs
+        # is unavailable or the node is changing, allow evdev to verify it.
+        vendor = int((device / "id/vendor").read_text().strip(), 16)
+        if vendor == 0x045E:
+            return True
+        name = (device / "name").read_text().strip()
+        return not name or "xbox" in name.lower()
+    except (OSError, ValueError):
+        return True
 
 
 class Controller(QObject):
@@ -42,6 +60,7 @@ class Controller(QObject):
         self.dpad_buttons = {}
         self.dpad_pressed = set()
         self.scan_frames = 0
+        self.last_device_path = None
         self.repeat_frames = 0
         self.fast_repeat = lambda: False
         self.resyncing = False
@@ -76,16 +95,19 @@ class Controller(QObject):
         # Debian's python3-evdev may expose list_devices() without the
         # writable parameter. Scan event nodes directly so read-only nodes
         # are still considered; InputDevice handles the actual access check.
-        paths = sorted(glob.glob("/dev/input/event*"))
+        paths = [path for path in glob.glob("/dev/input/event*") if possible_xbox(path)]
+        preferred = set()
         preferred_address = str(QSettings("MediaCenter", "MediaCenterUI").value(
             "controller/address", "")).lower()
         try:
             status = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "whale-controller/status.json"
             monitored = json.loads(status.read_text()).get("controllers", [])
             preferred = {entry.get("device") for entry in monitored}
-            paths.sort(key=lambda path: (path not in preferred, path))
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        # Cache only priority. Recheck the node, its address and capabilities
+        # on every attempt since Bluetooth/USB can reuse an event number.
+        paths.sort(key=lambda path: (path not in preferred, path != self.last_device_path, path))
         for path in paths:
             candidate = None
             try:
@@ -103,6 +125,7 @@ class Controller(QObject):
                 if (xbox_named or microsoft) and has_gamepad_buttons and has_stick:
                     candidate.grab()
                     self._arm_input(candidate, axes)
+                    self.last_device_path = path
                     self.device = candidate
                     self.grabbed = True
                     self.connected.emit(candidate.name)

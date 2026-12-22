@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import os
 import sys
 
@@ -9,7 +10,9 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtCore import QTimer
 
 from .config import load_config
-from .handoff import CONTROLLER_POLICY_ENV, READY_FD_ENV, SUPERVISED_ENV, take_controller_permission
+from .handoff import (
+    CONTROLLER_POLICY_ENV, PHYSICAL_OUTPUT_BUSY_STATUS, READY_FD_ENV, SUPERVISED_ENV, take_controller_permission,
+)
 from .ui.main_window import MainWindow
 from .ui.rounded_controls import RoundedControls
 from .ui.graphics import graphics_startup
@@ -25,13 +28,18 @@ def main() -> int:
     args = parser.parse_args()
 
     if os.environ.pop(SUPERVISED_ENV, None) != "1":
-        from .supervisor import ShutdownRequested, supervise_whale
+        from .supervisor import PhysicalOutputBusy, ShutdownRequested, physical_output_lock, supervise_whale
 
         env = os.environ.copy()
         if args.controller_policy is not None:
             env[CONTROLLER_POLICY_ENV] = args.controller_policy
+        platform = args.platform or env.get("QT_QPA_PLATFORM", "").partition(":")[0]
         try:
-            return supervise_whale([sys.executable, "-m", "media_center", *sys.argv[1:]], "Whale", env=env)
+            with physical_output_lock() if platform == "eglfs" else nullcontext():
+                return supervise_whale([sys.executable, "-m", "media_center", *sys.argv[1:]], "Whale", env=env)
+        except PhysicalOutputBusy as error:
+            print(error, file=sys.stderr)
+            return PHYSICAL_OUTPUT_BUSY_STATUS
         except ShutdownRequested as shutdown:
             return 128 + shutdown.signum
 

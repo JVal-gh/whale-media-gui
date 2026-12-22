@@ -32,8 +32,12 @@ before relying on the TV alone. See [supervisor](SUPERVISOR.md) for handoffs.
 On the first automatic boot, a five-minute timer checks for the supervisor
 on tty3, including during XFCE or Cage use. Keep the supervised session open
 until then. If absent, the check restores graphical boot and requests LightDM.
-This is a process check, not a graphics health probe. A nonzero supervisor exit
-also requests LightDM. Manual recovery from SSH or tty2 is `bash install.sh --x11`
+The timer checks that the process is running. The supervisor uses
+`/run/lock/whale-eglfs.lock` to reserve the physical output before setting the
+tty3 keyboard mode. It keeps the reservation across handoffs and restores the
+keyboard mode before releasing it. A competing start exits with status 75
+without changing the keyboard mode or requesting LightDM. Other nonzero
+supervisor exits request LightDM. Manual recovery from SSH or tty2 is `bash install.sh --x11`
 from this checkout, then `sudo reboot`. If the checkout is unavailable, use
 `sudo systemctl set-default graphical.target` and reboot. Installed packages,
 the controller monitor and user settings are retained.
@@ -69,9 +73,13 @@ Prueba los controles antes de depender solo de la TV. Consulta la
 
 En el primer inicio automático, mantén la sesión abierta cinco minutos.
 El temporizador busca el supervisor en tty3, incluso al usar XFCE o Cage.
-Si falta, restaura el arranque gráfico y solicita LightDM. Comprueba el proceso,
-sin evaluar la imagen. Si el supervisor termina con error también se solicita
-LightDM. Para volver manualmente desde SSH o tty2, ejecuta `bash install.sh --x11`
+Si falta, restaura el arranque gráfico y solicita LightDM. El temporizador
+comprueba que el proceso sigue activo. El supervisor reserva la salida física
+con `/run/lock/whale-eglfs.lock` antes de cambiar el modo del teclado de tty3.
+Conserva la reserva durante los traspasos y restaura el teclado antes de
+liberarla. Un segundo arranque termina con código 75 sin cambiar el teclado
+ni solicitar LightDM. Los demás errores del supervisor solicitan LightDM.
+Para volver manualmente desde SSH o tty2, ejecuta `bash install.sh --x11`
 desde el repositorio y después `sudo reboot`. Si no tienes el repositorio,
 ejecuta `sudo systemctl set-default graphical.target` y reinicia. Se conservan
 los paquetes, el monitor del mando y los ajustes del usuario.
