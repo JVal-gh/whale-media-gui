@@ -48,6 +48,7 @@ def _build_css(accent: str, scale: float = 1.0) -> bytes:
         font-size: 13px;
     }}
     #whale-return-btn {{
+        background-image: none;
         background-color: rgba(136, 169, 255, 0.14);
         color: #eef3ff;
         border: 1px solid {safe_accent};
@@ -56,9 +57,18 @@ def _build_css(accent: str, scale: float = 1.0) -> bytes:
         font-size: 12px;
         font-weight: 600;
         min-height: 24px;
+        box-shadow: none;
+        text-shadow: none;
+    }}
+    #whale-return-btn label {{
+        color: #eef3ff;
     }}
     #whale-return-btn:hover, #whale-return-btn:focus {{
+        background-image: none;
         background-color: {safe_accent};
+        color: #0b1018;
+    }}
+    #whale-return-btn:hover label, #whale-return-btn:focus label {{
         color: #0b1018;
     }}
     """
@@ -121,12 +131,16 @@ def run_bar(title: str = "Web", accent: str = "#88a9ff", exit_command: str = "la
     return_btn.set_name("whale-return-btn")
     return_btn.set_can_focus(False)
 
+    def quit_main(*_args) -> None:
+        if Gtk.main_level() > 0:
+            Gtk.main_quit()
+
     def on_return(*_args) -> None:
         try:
             subprocess.Popen(exit_command.split(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
-        Gtk.main_quit()
+        quit_main()
 
     return_btn.connect("clicked", on_return)
 
@@ -136,9 +150,9 @@ def run_bar(title: str = "Web", accent: str = "#88a9ff", exit_command: str = "la
     box.pack_end(return_btn, False, False, 0)
 
     window.add(box)
-    window.connect("destroy", Gtk.main_quit)
-    signal.signal(signal.SIGTERM, lambda *_a: Gtk.main_quit())
-    signal.signal(signal.SIGINT, lambda *_a: Gtk.main_quit())
+    window.connect("destroy", quit_main)
+    signal.signal(signal.SIGTERM, quit_main)
+    signal.signal(signal.SIGINT, quit_main)
 
     window.show_all()
     Gtk.main()

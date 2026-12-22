@@ -12,7 +12,7 @@ The current `refactor/stability` branch adds exclusive ownership of the physical
 
 Whale Media GUI is a fullscreen media center for Debian and XFCE, built with Python and PySide6. Navigate with an Xbox controller, keyboard or mouse.
 
-Created by [JVal-gh](https://github.com/JVal-gh), with development assistance from Codex.
+Created by [JVal-gh](https://github.com/JVal-gh), with development assistance from Codex, Claude and Gemini/Antigravity.
 
 ## Features
 

@@ -206,6 +206,7 @@ def wpe_kiosk_launch(
         "--enable-media-capabilities=true",
         "--webprocess-failure=exit",
         f"--cookie-jar=sqlite:{cookies_path}",
+        *([f"--scale={scale:g}"] if scale else []),
         url.strip(),
     ]
 

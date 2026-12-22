@@ -12,7 +12,7 @@ La rama `refactor/stability` añade el bloqueo exclusivo de la salida física EG
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
-Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex en el desarrollo.
+Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex, Claude y Gemini/Antigravity en el desarrollo.
 
 ## Funcionalidades
 

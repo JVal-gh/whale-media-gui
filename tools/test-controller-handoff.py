@@ -518,6 +518,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(kiosk_bar.scale_for_height(480), 0.75)
         self.assertEqual(kiosk_bar.scale_for_height(0), 1.0)
         css = kiosk_bar._build_css("#88a9ff", 2.0).decode()
+        self.assertIn("background-image: none;", css)
         self.assertIn("font-size: 26px", css)
         self.assertIn("padding: 8px 28px", css)
         with tempfile.TemporaryDirectory() as directory:
@@ -527,6 +528,7 @@ class SupervisorTests(unittest.TestCase):
             session_sh = (Path(directory) / "labwc" / "session.sh").read_text(encoding="utf-8")
             rc = (Path(directory) / "labwc" / "rc.xml").read_text(encoding="utf-8")
             self.assertIn("--scale 2", session_sh)
+            self.assertIn("--scale=2", session_sh)
             self.assertIn('<font place="MenuItem" name="DejaVu Sans" size="20" />', rc)
 
 
