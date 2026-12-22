@@ -6,8 +6,6 @@
 
 La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs/NATIVE_LOGIN.md) en tty3, con acceso automático opcional y retorno a LightDM. La rama principal anterior sigue disponible como `legacy`.
 
-La rama experimental conserva la base 0.0.11 para probar el inicio nativo en EGLFS, el acceso automático opcional, XFCE bajo demanda y la recuperación en X11. Las mejoras posteriores están en [`refactor/stability`](https://github.com/JVal-gh/whale-media-gui/tree/refactor/stability). Esa rama incluye el prelanzamiento 0.0.11.1 y los cambios de recuperación del supervisor, propiedad del mando, exclusividad de la salida física y escaneo del mando. Su [guía del supervisor](https://github.com/JVal-gh/whale-media-gui/blob/refactor/stability/docs/SUPERVISOR.md) describe los cambios y las pruebas.
-
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.
 
 Creado por [JVal-gh](https://github.com/JVal-gh), con la colaboración de Codex en el desarrollo.
@@ -40,8 +38,6 @@ El entorno compatible es Debian con una sesión X11/XFCE. Las dependencias princ
 Para instalar manualmente, sigue los pasos de [dependencies.md](dependencies.md).
 
 ## Ejecución
-
-El lanzador normal abre Whale en la sesión gráfica activa. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para el arranque supervisado, la recuperación manual en X11 y XFCE bajo demanda.
 
 ```bash
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
