@@ -155,7 +155,7 @@ class TileManager(QDialog):
         self.kind = self.button("Tipo: comando", self.toggle_kind)
         self.browse = self.button("Explorar ejecutables", self.open_browser)
         self.background = QCheckBox("Mantener Media Center de fondo")
-        self.kiosk = QCheckBox("Kiosco web (Firefox)")
+        self.kiosk = QCheckBox("Kiosco web (WPE/Cog)")
         layout.addWidget(self.kind)
         layout.addWidget(self.browse)
         layout.addWidget(self.background)

@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt, QEasingCurve, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
 
@@ -39,7 +39,10 @@ class FadeCurtain(QWidget):
     def _finish_close_fade(self) -> None:
         # Paint the fully opaque frame while the top-level window still exists.
         self.repaint()
-        QTimer.singleShot(0, self, self.finished.emit)
+        # Submit the final backing-store update before the window is closed.
+        QGuiApplication.sync()
+        # Leave the opaque frame exposed across compositor refreshes.
+        QTimer.singleShot(50, self, self.finished.emit)
 
     def paintEvent(self, event):
         painter = QPainter(self)

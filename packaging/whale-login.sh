@@ -14,8 +14,11 @@ export PYTHONPATH="$PWD/src" QT_QPA_EGLFS_INTEGRATION=eglfs_kms
 # Qt's evdev discovery supports multiple standard keyboards and mice.
 export QT_QPA_EGLFS_NO_LIBINPUT=1
 args=(--platform eglfs --prepare-tty3 --xfce-on-demand --fallback-x11 --config "$HOME/.config/media-center-ui/defaults.toml")
-if command -v cage >/dev/null && command -v flatpak >/dev/null; then
-    args+=(--moonlight-cage)
+if command -v labwc >/dev/null && command -v flatpak >/dev/null; then
+    args+=(--moonlight-labwc)
+fi
+if command -v labwc >/dev/null && command -v cog >/dev/null; then
+    args+=(--web-kiosk)
 fi
 /usr/bin/python3 -m media_center.supervisor "${args[@]}"
 status=$?

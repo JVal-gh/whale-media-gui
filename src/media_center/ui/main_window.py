@@ -45,7 +45,13 @@ from ..services.applications import ApplicationService
 from ..services.window_watch import WindowWatch
 from ..services.identity import network_identity, xbox_battery
 from ..services.query import BackgroundQuery
-from ..services.kiosk import close_process_windows
+from ..services.kiosk import (
+    close_process_windows,
+    extract_kiosk_url,
+    is_firefox_web_command,
+    terminate_kiosk_process,
+    wpe_kiosk_launch,
+)
 from .tile_manager import TileManager
 from .card_icon import card_icon
 from .battery_indicator import BatteryIndicator
@@ -364,7 +370,14 @@ def load_tile_catalog(config, *, migrate_on_load=True) -> list[dict]:
                 name = item["value"]
                 argv = config["apps"]["moonlight"] if name == "moonlight" else ["xdg-open", config["apps"]["jellyfin_url"]]
                 item.update(type="command", value=shlex.join(argv))
-                item.setdefault("background", name == "moonlight")
+                if name == "jellyfin":
+                    item.setdefault("kiosk", True)
+                item.setdefault("background", True)
+            elif item["type"] == "command" and is_firefox_web_command(item["value"]):
+                url = extract_kiosk_url(item["value"])
+                if url:
+                    item.update(value=shlex.join(["xdg-open", url]), kiosk=True)
+                    item.setdefault("background", True)
             if item["type"] == "builtin" and item["value"] == "desktop" and item["name"] == "Salir al escritorio":
                 item["name"] = "Ver escritorio"
         return items
@@ -403,7 +416,11 @@ def load_tile_catalog(config, *, migrate_on_load=True) -> list[dict]:
     if not valid:
         return defaults()
 
-    migrate = any(item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin") for item in valid)
+    migrate = any(
+        (item["type"] == "builtin" and item["value"] in ("moonlight", "jellyfin"))
+        or (item["type"] == "command" and is_firefox_web_command(item["value"]))
+        for item in valid
+    )
     normalize(valid)
     if migrate and complete and migrate_on_load:
         try:
@@ -1510,6 +1527,17 @@ class ThemeOptionsDialog(QDialog):
         color_layout.addWidget(color_hint)
         color_layout.addStretch(1)
         self.pages.addWidget(self.color_page)
+        self.about_page = None
+        self.build_storage_page()
+        self.build_mapping_page()
+        self.clock_timer = QTimer(self)
+        self.clock_timer.timeout.connect(self._update_clocks)
+        self.clock_timer.start(1000)
+        self._update_clocks()
+        self._update_theme_description()
+        self.pages.setCurrentWidget(self.options_page)
+
+    def _build_about_page(self) -> None:
         self.about_page = QWidget()
         self.about_page.setStyleSheet("QLabel { color: #ffffff; background: transparent; }")
         about_layout = QVBoxLayout(self.about_page)
@@ -1519,7 +1547,8 @@ class ThemeOptionsDialog(QDialog):
         about_close.setStyleSheet("QPushButton { color: white; background: #394454; border: 2px solid #536176; border-radius: 12px; } "
                                  "QPushButton:focus { border: 3px solid #91adff; background: #303e54; }")
         about_close.setToolTip("Cerrar")
-        about_close.setFixedSize(48, 48)
+        size = round(48 * self.scale)
+        about_close.setFixedSize(size, size)
         about_close.clicked.connect(self.go_back)
         about_header.addWidget(about_close)
         about_layout.addLayout(about_header)
@@ -1535,14 +1564,6 @@ class ThemeOptionsDialog(QDialog):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
         self.pages.addWidget(self.about_page)
-        self.build_storage_page()
-        self.build_mapping_page()
-        self.clock_timer = QTimer(self)
-        self.clock_timer.timeout.connect(self._update_clocks)
-        self.clock_timer.start(1000)
-        self._update_clocks()
-        self._update_theme_description()
-        self.pages.setCurrentWidget(self.options_page)
 
     def _update_clocks(self) -> None:
         now = datetime.now()
@@ -1674,7 +1695,8 @@ class ThemeOptionsDialog(QDialog):
         self._applied_scale = scale
         px = lambda value: max(1, round(value * self.scale))
         self.setStyleSheet(scale_stylesheet(self.base_stylesheet, scale, menu_text=True))
-        self.about_close.setFixedSize(px(48), px(48))
+        if self.about_page is not None:
+            self.about_close.setFixedSize(px(48), px(48))
         margins = self.layout_config.get("margins", {})
         self.outer_layout.setContentsMargins(*(px(margins.get(k, v)) for k, v in zip(("left", "top", "right", "bottom"), (64, 44, 64, 34))))
         self.outer_layout.setSpacing(px(self.layout_config.get("outer_spacing", 26)))
@@ -1864,6 +1886,8 @@ class ThemeOptionsDialog(QDialog):
             self.pages.setCurrentWidget(self.language_page)
             self.language_list.setFocus()
         elif index == 6:
+            if self.about_page is None:
+                self._build_about_page()
             self.pages.setCurrentWidget(self.about_page)
             self.about_close.setFocus(Qt.FocusReason.OtherFocusReason)
         elif index == 7:
@@ -2998,8 +3022,8 @@ class MainWindow(QMainWindow):
             except ValueError as exc:
                 self.show_error(f"Comando no válido: {exc}")
                 return
-            if item.get("kiosk", False):
-                self.launch_web_kiosk(argv)
+            if item.get("kiosk", False) or is_firefox_web_command(argv):
+                self.launch_web_kiosk(argv, title=item.get("name", "Web"))
             elif argv == self.config["apps"]["moonlight"]:
                 self.start_moonlight(item.get("background", True))
             else:
@@ -3009,8 +3033,17 @@ class MainWindow(QMainWindow):
 
     def _request_session_handoff(self, item: dict) -> bool:
         actions = os.environ.get(ACTIONS_ENV, "").split(",")
+        extra = None
         if "xfce" in actions and item["type"] == "builtin" and item["value"] == "desktop":
             action = "xfce"
+        elif self.native_display and "web" in actions and item["type"] == "command" and (
+            item.get("kiosk", False) or is_firefox_web_command(item["value"])
+        ):
+            url = extract_kiosk_url(item["value"])
+            if not url:
+                return False
+            action = "web"
+            extra = {"url": url, "title": item.get("name", "Web"), "accent": self.config["ui"]["accent"]}
         elif self.native_display and "moonlight" in actions and item["type"] == "command" and not item.get("kiosk"):
             try:
                 if tuple(shlex.split(item["value"])) != MOONLIGHT_COMMAND:
@@ -3020,18 +3053,21 @@ class MainWindow(QMainWindow):
             action = "moonlight"
         else:
             return False
-        return self._queue_session_handoff(action, item["id"])
+        return self._queue_session_handoff(action, item["id"], extra=extra)
 
-    def _queue_session_handoff(self, action: str, tile_id: str) -> bool:
+    def _queue_session_handoff(self, action: str, tile_id: str, *, extra: dict | None = None) -> bool:
         if self._handoff_pending:
             return True
         destination = os.environ.get(REQUEST_PATH_ENV)
         if not destination:
             return False
         target = Path(destination)
+        payload = {"action": action, "tile_id": tile_id}
+        if extra:
+            payload.update(extra)
         try:
             temp = target.with_suffix(".tmp")
-            temp.write_text(json.dumps({"action": action, "tile_id": tile_id}), encoding="utf-8")
+            temp.write_text(json.dumps(payload), encoding="utf-8")
             temp.replace(target)
         except OSError as error:
             print(f"No se pudo solicitar {action}: {error}", file=sys.stderr, flush=True)
@@ -3039,6 +3075,7 @@ class MainWindow(QMainWindow):
                 "volumes": "No se pudo abrir Volumen de automontaje.",
                 "xfce": "No se pudo abrir el escritorio XFCE.",
                 "moonlight": "No se pudo solicitar la apertura de Moonlight.",
+                "web": "No se pudo abrir la aplicación web en WPE/Cog.",
                 "failsafe": "No se pudo iniciar el modo X11-Fallback.",
             }
             self.show_runtime_notice(notices[action])
@@ -3096,6 +3133,8 @@ class MainWindow(QMainWindow):
             self.show_runtime_notice("EGLFS no pudo iniciar. Whale está en modo X11.", 8000)
         elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "moonlight":
             self.show_runtime_notice("Moonlight se cerró por un error. Puedes volver a abrirlo.", 8000)
+        elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "web":
+            self.show_runtime_notice("La aplicación web se cerró por un error. Puedes volver a abrirla.", 8000)
         elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "xfce":
             self.show_runtime_notice("XFCE se cerró por un error. Puedes volver a abrirlo.", 8000)
         elif os.environ.get(REQUEST_PATH_ENV) and tile_id and failed_action == "volumes":
@@ -3142,18 +3181,22 @@ class MainWindow(QMainWindow):
                 self._focus_card()
                 return
 
-    def launch_web_kiosk(self, argv):
-        from pathlib import Path
-        url = next((arg for arg in argv if arg.startswith(("http://", "https://"))), None)
+    def launch_web_kiosk(self, argv, *, title: str = "Web"):
+        url = extract_kiosk_url(argv)
         if not url:
             self.show_error("El kiosco web necesita una URL en el comando del tile.")
             return
-        profile = Path.home() / ".local/share/media-center-ui/firefox-kiosk"
 
         def launch():
-            profile.mkdir(parents=True, exist_ok=True)
-            browser = shutil.which("firefox") or "firefox-esr"
-            return self.service.launch([browser, "--no-remote", "--profile", str(profile), "--kiosk", url])
+            use_labwc = shutil.which("labwc") is not None
+            command, env = wpe_kiosk_launch(
+                url,
+                title=title,
+                accent=self.config["ui"]["accent"],
+                use_labwc=use_labwc,
+                nested=True,
+            )
+            return self.service.launch(command, env=env)
 
         self.open_desktop_application(launch, background=True, kiosk=True)
 
@@ -3255,7 +3298,9 @@ class MainWindow(QMainWindow):
         self.desktop_hint.hide()
 
         def request_close():
-            return process.poll() is None and close_process_windows(process.pid)
+            if process.poll() is not None:
+                return False
+            return close_process_windows(process.pid) or terminate_kiosk_process(process)
 
         self._kiosk_close.request(request_close, replace=True)
         attempts = 0
@@ -3271,10 +3316,10 @@ class MainWindow(QMainWindow):
             if attempts == 4:
                 self._kiosk_close.request(request_close)
             if attempts >= 32:
-                print("Firefox no respondió al cierre normal del kiosco.", flush=True)
+                print("WPE/Cog no respondió al cierre normal del kiosco.", flush=True)
                 self.return_from_desktop()
                 QTimer.singleShot(600, lambda: self.show_error(
-                    "Firefox no respondió al cierre limpio. Ciérralo antes de abrir otro kiosco."))
+                    "WPE/Cog no respondió al cierre limpio. Ciérralo antes de abrir otro kiosco."))
                 return
             QTimer.singleShot(250, finish_close)
 
@@ -3589,12 +3634,19 @@ class MainWindow(QMainWindow):
             self.suspend_visuals()
             self.lower()
 
+    def _set_quick_suspended(self, suspended: bool) -> None:
+        ribbon = getattr(self.carousel_page, "quick_ribbon", None)
+        root = ribbon.rootObject() if ribbon is not None else None
+        if root is not None:
+            root.setProperty("suspended", suspended)
+
     def suspend_visuals(self):
         """Stop hidden UI work while keeping input, process monitoring and hints alive."""
         if self._visuals_suspended:
             return
         self._visuals_suspended = True
         self.background_surface.suspend_rendering()
+        self._set_quick_suspended(True)
         excluded = (self.fade_animation, self.hint_animation, self.hint_fade)
         self._paused_visual_animations = []
         for animation in self.findChildren(QAbstractAnimation):
@@ -3621,6 +3673,7 @@ class MainWindow(QMainWindow):
         if not self._visuals_suspended:
             return
         self._visuals_suspended = False
+        self._set_quick_suspended(False)
         for widget in self._frozen_widgets:
             try:
                 widget.setUpdatesEnabled(True)
@@ -3659,7 +3712,7 @@ class MainWindow(QMainWindow):
                 self.return_from_desktop()
                 if code != 0:
                     QTimer.singleShot(600, lambda: self.show_error(
-                        f"Firefox se cerró con el código {code}. Revisa el perfil del kiosco."))
+                        f"WPE/Cog se cerró con el código {code}. Revisa el perfil del kiosco."))
                 return
         elif self._external_process is not None:
             code = self._external_process.poll()

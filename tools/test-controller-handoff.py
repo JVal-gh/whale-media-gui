@@ -298,11 +298,48 @@ class SupervisorTests(unittest.TestCase):
                 self.assertEqual(main(), 0)
                 self.assertEqual(run.call_args.kwargs["env"][CONTROLLER_POLICY_ENV], policy)
 
-    def test_cage_does_not_inherit_the_capture_policy(self):
-        with patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "disabled"}):
-            _, env = supervisor.moonlight_cage_launch()
+    def test_moonlight_labwc_launch_builds_session_and_strips_capture_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory) / "labwc"
+            with (patch.dict(os.environ, {CONTROLLER_POLICY_ENV: "disabled", "DISPLAY": ":0"}),
+                  patch.object(supervisor.shutil, "which", return_value="/usr/bin/labwc")):
+                command, env = supervisor.moonlight_labwc_launch(config_dir)
+            self.assertEqual(command[:3], ["/usr/bin/labwc", "-C", str(config_dir)])
+            self.assertEqual(command[3], "-s")
+            session_script = Path(command[4])
+            self.assertTrue(session_script.is_file())
+            self.assertTrue((config_dir / "rc.xml").is_file())
+            script_text = session_script.read_text(encoding="utf-8")
+            self.assertIn("com.moonlight_stream.Moonlight", script_text)
+            self.assertIn("/usr/bin/labwc --exit", script_text)
         self.assertNotIn(CONTROLLER_POLICY_ENV, env)
+        self.assertNotIn("DISPLAY", env)
+        self.assertEqual(env.get("LIBSEAT_BACKEND"), "logind")
         self.assertEqual(controller_policy({CONTROLLER_POLICY_ENV: "invalid"}), "disabled")
+
+    def test_native_output_log_and_silent_console_redirect_child_io_and_restore_tty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "supervisor.log"
+            tty_path = Path(directory) / "fake_tty3"
+            tty_path.write_bytes(b"")
+            with supervisor.native_output_log(log_path), supervisor.silent_boot_console(str(tty_path)):
+                self.assertTrue(supervisor._SILENT_CONSOLE_ACTIVE)
+                child, _ = supervisor.spawn_child(
+                    [sys.executable, "-c", "import sys; print('stdout-msg'); print('stderr-msg', file=sys.stderr)"],
+                    None,
+                    False,
+                )
+                self.assertEqual(child.wait(timeout=5), 0)
+                supervisor.LOG.info("handoff-log-entry")
+                supervisor.clear_native_console(str(tty_path))
+            self.assertFalse(supervisor._SILENT_CONSOLE_ACTIVE)
+            log_text = log_path.read_text(encoding="utf-8")
+            self.assertIn("stdout-msg", log_text)
+            self.assertIn("stderr-msg", log_text)
+            self.assertIn("handoff-log-entry", log_text)
+            tty_bytes = tty_path.read_bytes()
+            self.assertTrue(tty_bytes.startswith(supervisor._ANSI_HIDE_AND_CLEAR))
+            self.assertTrue(tty_bytes.endswith(supervisor._ANSI_RESTORE_CONSOLE))
 
     def test_restart_reopens_whale_with_a_new_startup_handshake(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -404,6 +441,71 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"xfce": action}), 1)
         self.assertEqual(whale.call_count, 2)
         action.assert_not_called()
+
+    def test_web_kiosk_handoff_passes_validated_url_and_restores_tile(self):
+        seen_envs = []
+
+        def fake_whale(_command, *, env, **_kwargs):
+            seen_envs.append(dict(env))
+            if len(seen_envs) == 1:
+                Path(env[REQUEST_PATH_ENV]).write_text(
+                    json.dumps({
+                        "action": "web",
+                        "tile_id": "builtin-1",
+                        "url": "http://media-srv:8096",
+                        "title": "Jellyfin",
+                        "accent": "#88a9ff",
+                    }),
+                    encoding="utf-8",
+                )
+                return HANDOFF_EXIT_STATUS
+            return 0
+
+        web_action = Mock(return_value=0)
+        with patch.object(supervisor, "launch_eglfs", side_effect=fake_whale):
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"web": web_action}), 0)
+        web_action.assert_called_once_with("http://media-srv:8096", title="Jellyfin", accent="#88a9ff")
+        self.assertEqual(seen_envs[1].get(RETURN_TILE_ENV), "builtin-1")
+        self.assertNotIn(RETURN_ERROR_ENV, seen_envs[1])
+
+    def test_web_kiosk_handoff_rejects_invalid_url(self):
+        def bad_request(_command, *, env, **_kwargs):
+            Path(env[REQUEST_PATH_ENV]).write_text(
+                json.dumps({"action": "web", "tile_id": "builtin-1", "url": "file:///etc/passwd"}),
+                encoding="utf-8",
+            )
+            return HANDOFF_EXIT_STATUS
+
+        web_action = Mock(return_value=0)
+        with patch.object(supervisor, "launch_eglfs", side_effect=bad_request):
+            self.assertEqual(supervisor.run_session_handoffs([], "eglfs", {"web": web_action}), 1)
+        web_action.assert_not_called()
+
+    def test_wpe_kiosk_launch_isolates_dbus_and_uses_labwc_session_mode(self):
+        from media_center.services.kiosk import wpe_kiosk_launch
+
+        with tempfile.TemporaryDirectory() as directory:
+            cmd, env = wpe_kiosk_launch(
+                "http://media-srv:8096",
+                title="Jellyfin",
+                accent="#88a9ff",
+                use_labwc=True,
+                nested=False,
+                profile_root=Path(directory),
+                base_env={
+                    "PATH": "/usr/bin",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+                    "DISPLAY": ":2",
+                },
+            )
+            self.assertIn("-S", cmd)
+            self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", env)
+            self.assertNotIn("DISPLAY", env)
+            self.assertEqual(env["GTK_USE_PORTAL"], "0")
+            self.assertEqual(env["LIBSEAT_BACKEND"], "logind")
+            session_sh = (Path(directory) / "labwc" / "session.sh").read_text(encoding="utf-8")
+            self.assertIn("GDK_BACKEND=wayland", session_sh)
+            self.assertIn("trap cleanup INT TERM EXIT", session_sh)
 
 
 if __name__ == "__main__":

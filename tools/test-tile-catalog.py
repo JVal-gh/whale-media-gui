@@ -78,6 +78,24 @@ class TileCatalogTests(unittest.TestCase):
         self.assertEqual(self.load(), self.default_catalog())
         self.assertFalse(self.path.exists())
 
+    def test_legacy_firefox_and_jellyfin_tiles_migrate_to_wpe_kiosk(self):
+        self.write({
+            "version": 1,
+            "tiles": [
+                tile("builtin-1", type="builtin", value="jellyfin"),
+                tile("custom-ff", value="firefox --kiosk https://example.com/tv", kiosk=False),
+                tile("custom-esr", value="firefox-esr https://192.168.0.13:9443/"),
+            ],
+        })
+        catalog = self.load()
+        self.assertEqual(catalog[0]["value"], "xdg-open http://localhost:8096")
+        self.assertTrue(catalog[0]["kiosk"])
+        self.assertEqual(catalog[1]["value"], "xdg-open https://example.com/tv")
+        self.assertTrue(catalog[1]["kiosk"])
+        self.assertEqual(catalog[2]["value"], "xdg-open https://192.168.0.13:9443/")
+        self.assertTrue(catalog[2]["kiosk"])
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {"version": 1, "tiles": catalog})
+
     def default_catalog(self):
         with patch.object(ui, "tile_catalog_path", return_value=self.path.with_name("missing.json")):
             return self.load()

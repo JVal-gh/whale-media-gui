@@ -14,7 +14,7 @@ Propuesta de la auditoría 0.0.11.2 REV2. Los números futuros son orientativos.
 
 | Objetivo | Alcance |
 |---|---|
-| 0.0.12 · WPE/Cog | Módulo independiente de auditoría. Evaluar Cage, tiles URL, VA-API y codecs, 4K60, entrada, cookies, retorno y consumo frente a Firefox. Conservar el kiosco Firefox durante la evaluación. Marcarlo como obsoleto cuando se valide su sustitución por WPE/Cog. |
+| 0.0.12 · WPE/Cog | Módulo independiente de auditoría. Evaluar Cage, tiles URL, VA-API y codecs, 4K60, entrada, cookies, retorno y consumo propio de WPE/Cog. Firefox sale del proyecto y no se realizarán pruebas ni comparativas de rendimiento sobre él. |
 | 0.0.13 · Rendimiento | Páginas secundarias bajo demanda, consultas y temporizadores, marquee, composición y suspensión QML. Prototipar QQuickWindow, evaluar ListView y cachés. Verificar iGPU y medir partículas antes de evaluar Scene Graph o shaders. Conservar los tres modos. |
 | 0.0.14 · Modularización y escalado | Separar páginas, foco y acciones de MainWindow, encapsular X11/XTest y revisar limpieza. Validar fuentes, iconos, márgenes y navegación en 720p, 1080p, 1440p y 2160p. |
 | 0.0.15 · Consolidación | Instalación Debian 13, actualización con preferencias, rollback y regresión prolongada. |

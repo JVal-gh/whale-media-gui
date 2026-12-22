@@ -13,7 +13,147 @@ done
 
 Para validación visual, usa VNC `:2` con perfil de prueba y `QT_QPA_PLATFORM=xcb`. Comprueba navegación, foco, geometría, cambio de tema, lanzamiento y retorno. Prueba Qt Quick con el backend de software si la pantalla virtual carece de GPU. Verifica previamente que el servidor de pruebas no sustituya una sesión activa. Los procedimientos físicos y de reversión están en [Supervisor](SUPERVISOR.md) e [inicio nativo](NATIVE_LOGIN.md).
 
+## Protocolo para 0.0.13
+
+Tomar una línea base en VNC `:2` con perfil aislado para `classic`, `widget` y `quick`. Anotar revisión, backend gráfico, resolución, fondo y catálogo para repetir cada comparación. Medir por separado el arranque hasta el primer menú visible, la primera apertura de Opciones y las reaperturas. Usar al menos cinco arranques independientes por modo y registrar la mediana y el rango. Para CPU en reposo, observar 60 s por estado. Para memoria, leer PSS de `/proc/<pid>/smaps_rollup` antes de abrir, tras la primera visita y tras 5 ciclos.
+
+| Bloque | Escenario y medición | Comprobación funcional |
+|---|---|---|
+| Páginas secundarias | `MainWindow.open_options` ya difiere el diálogo. Su constructor crea color, idioma, almacenamiento y otras páginas en la primera apertura. Cronometrar hasta el primer pintado de Opciones y de cada subpágina. Medir aparte el coste de `ResyncPanel`, que se construye al inicio. Priorizar una página solo si aparece un coste reproducible. | Abrir, volver y reabrir. Comprobar foco inicial y de retorno, escala, idioma y conservación de selecciones con teclado, ratón y mando simulado. |
+| Consultas y temporizadores | Contar solicitudes, ejecuciones y entregas de `BackgroundQuery`, así como disparos de los relojes de inicio y Opciones, con Opciones visible, cerrada y Whale suspendido. Incluir una consulta en curso al suspender y al volver. | El reloj y la identidad se actualizan al volver. El observador de ventanas detecta la salida de la aplicación externa y el mando conserva su función de retorno. |
+| Marquee | `MarqueeLabel` tiene un temporizador de 33 ms por etiqueta y lo detiene al ocultarse. Contar disparos y repintados con textos cortos, largos y envueltos, incluida una tarjeta fuera del área visible del carrusel QWidget. | Verificar pausas en ambos extremos, cambio de tamaño, ocultación y reaparición. El texto que cabe permanece quieto. |
+| Composición | Repetir el mismo recorrido con fondo fijo, primero en reposo y después durante desplazamientos y fundidos. Registrar CPU y mediana/p95 del intervalo entre fotogramas durante el movimiento. Mantener el backend fijo en cada comparación e identificar las muestras con renderizado por software. | Comprobar geometría, capas y foco en los tres modos y el último fotograma negro del cierre supervisado. Reservar la evaluación de iGPU para una sesión con aceleración comprobada. |
+| Suspensión QML | En `quick`, iniciar un desplazamiento y suspender durante los 240 ms de la animación. Contar fotogramas del `QQuickWindow` interno antes, durante y después de la suspensión. Repetir desde reposo. El congelado de widgets por sí solo no mide la actividad de Qt Quick. | Al volver, verificar posición final, tile seleccionado por ID, primera pulsación y ausencia de saltos tras 5 ciclos. |
+
+Ejecutar la regresión de los tres modos indicada arriba después de cada cambio. Registrar la diferencia frente a la misma línea base y el coste de la primera visita antes de decidir si conservar la optimización.
+
+## Resultados 0.0.13 (línea base en VNC :2)
+
+Entorno: NUC `media-srv`, revisión `125ab98` (`0.0.11.3`), VNC `:2` (`1920x1080`, 24 bit), `QT_QPA_PLATFORM=xcb`, `QT_QUICK_BACKEND=software`, perfil aislado con [bench-0013.py](../tools/bench-0013.py).
+
+| Métrica | `classic` | `widget` | `quick` |
+|---|---|---|---|
+| Arranque al primer menú (ms) | 135,27 | 126,08 | 150,47 |
+| Construcción `ResyncPanel` (ms) | 1,03 | 1,05 | 1,24 |
+| Primera apertura de Opciones (ms) | 211,38 | 199,52 | 228,12 |
+| Reapertura Opciones, mediana 5 ciclos (ms) | 28,48 | 25,83 | 27,07 |
+| PSS antes / tras 1.ª visita / tras 5 ciclos (KiB) | 59997 / 71448 / 71452 | 60941 / 72393 / 72433 | 86288 / 97692 / 97696 |
+| `BackgroundQuery` (2 s cerrada / abierta / suspendida) | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| `MarqueeLabel` (instancias / temporizadores activos) | 28 / 0 | 28 / 0 | 22 / 0 |
+| CPU en reposo (5 s, %) | 0,11 | 0,11 | 0,11 |
+| CPU en movimiento (%) | 28,01 | 62,48 | 39,59 |
+| Intervalo fotograma en movimiento, mediana / p95 (ms) | 40,40 / 46,19 | 39,12 / 45,04 | 33,80 / 37,41 |
+| Suspensión QML (`frameSwapped` antes / durante / después) | — | — | 0 / 0 / 0 |
+
+Observaciones clave:
+- La **primera apertura de Opciones** es el mayor coste puntual (~200–228 ms y ~11,4 MiB de PSS adicionales en los tres modos), mientras que `ResyncPanel` al inicio solo cuesta ~1 ms.
+- El **PSS se estabiliza** tras la primera visita a Opciones (variación ≤40 KiB tras 5 ciclos de apertura/cierre).
+- En **reposo**, la CPU es 0,11 % y no hay temporizadores `MarqueeLabel` activos ni consultas `BackgroundQuery` disparadas en 2 s.
+- En **movimiento**, `widget` consume más CPU (62,48 %) que `quick` (39,59 %) y `classic` (28,01 %), aunque `quick` mantiene menor intervalo de fotograma (33,80 ms mediana / 37,41 ms p95).
+- En `quick`, con `QT_QUICK_BACKEND=software` no se emitieron señales `frameSwapped` durante la ventana medida; para validar la suspensión QML real convendrá repetir con backend con aceleración o instrumentando el bucle de animación QML.
+
+### Desglose por subpágina de Opciones (`ThemeOptionsDialog`)
+
+Medido con [bench-0013-details.py](../tools/bench-0013-details.py) (`options classic|widget|quick`) en VNC `:2` (`1920x1080`, `xcb`, `QT_QUICK_BACKEND=software`).
+
+| Subpágina / fase | `classic` build (ms) | `widget` build (ms) | `quick` build (ms) | Primera visita mediana (ms) |
+|---|---:|---:|---:|---:|
+| `options_page` | 13,67 | 14,93 | 14,55 | 17,65 |
+| `theme_page` | 13,85 | 12,18 | 15,17 | 16,37 |
+| `language_page` | 2,96 | 2,83 | 2,73 | 15,60 |
+| `interface_page` | 4,29 | 4,35 | 4,59 | 21,42 |
+| `color_page` | 10,65 | 10,82 | 11,36 | 19,92 |
+| `about_page` | **39,72** | **40,02** | **39,96** | 17,21 |
+| `storage_page` | 4,17 | 4,50 | 4,20 | 14,33 |
+| `mapping_page` | 2,47 | 3,13 | 2,50 | 15,89 |
+| `background_page` | 1,10 | 1,49 | 1,13 | 16,59 |
+| Sobrecoste final antes de `show()` | **88,28** | **85,78** | **88,53** | — |
+| Primer pintado tras `show()` | 32,85 | 20,21 | 17,72 | — |
+| **Total apertura inicial** | **214,01** | **200,23** | **202,44** | — |
+
+Recomendación: **`about_page`** es la única subpágina con un coste de construcción relevante (~40 ms, ~20 % del total). El resto de páginas (salvo `options_page`, `theme_page` y `color_page`, que suman ~38 ms entre las tres) cuestan <5 ms cada una y no justifican carga bajo demanda por sí solas. El mayor bloque (~86–89 ms) está en el sobrecoste final de `ThemeOptionsDialog` tras añadir las páginas (hoja de estilos/repolish/layout inicial).
+
+### Validación de «Acerca de» bajo demanda
+
+Medido con [bench-0013-about.py](../tools/bench-0013-about.py) en VNC `:2` (`1920x1080`, `xcb`, `QT_QUICK_BACKEND=software`, `PYTHONPATH=/tmp/whale-src-0013` con el `main_window.py` actualizado sin tocar `~/whale-native/src`).
+
+| Métrica | `classic` | `widget` | `quick` |
+|---|---:|---:|---:|
+| Primera apertura Opciones: línea base → bajo demanda (ms) | 211,38 → **170,39** (−41,0) | 199,52 → **171,81** (−27,7) | 228,12 → **156,24** (−71,9) |
+| Reapertura Opciones, mediana 5 ciclos (ms) | 26,40 | 23,77 | 20,12 |
+| Primera visita a «Acerca de» vía `activate_option(6)` (ms) | 55,82 | 55,52 | 53,72 |
+| Reapertura de «Acerca de», mediana 4 ciclos (ms) | 16,39 | 15,20 | 13,98 |
+| `about_page` no creada antes / creada al visitar / reutilizada | OK / OK / OK | OK / OK / OK | OK / OK / OK |
+| Geometría válida / retorno de foco (`Escape`) / cierre limpio | OK / OK / OK | OK / OK / OK | OK / OK / OK |
+
+Conclusión: la carga diferida de «Acerca de» reduce de forma reproducible la primera apertura de Opciones en los tres modos (−28 a −72 ms), reutiliza la misma instancia en visitas posteriores (~14–16 ms) y mantiene intactos el cierre y el retorno de foco.
+
+### Suspensión QML en 5 ciclos (`quick`)
+
+Medido con [bench-0013-details.py](../tools/bench-0013-details.py) (`qml`) en VNC `:2` (`xcb`, `QT_QUICK_BACKEND=software`).
+- **5 ciclos completos:** la selección alternó correctamente (`0 → 1 → 0 → 1 → 0 → 1`) y se mantuvo intacta antes, durante (250 ms suspendido) y después (300 ms tras reanudar).
+- **Observación del backend:** con `QT_QUICK_BACKEND=software`, `QQuickWindow.frameSwapped` devolvió `0 / 0 / 0` en los 5 ciclos; la verificación visual del frenado de la animación en GPU requiere una sesión acelerada (EGLFS/iGPU) o instrumentar directamente la propiedad animada interna de la cinta QML.
+
+### Movimiento de la cinta QML durante la suspensión (`quick`)
+
+Medido por Claude con [bench-0013-qml-motion.py](../tools/bench-0013-qml-motion.py) en VNC `:2` del NUC (`xcb`, `QT_QUICK_BACKEND=software`, `GraphicsApi.Software`, 1920x1080, escala 1,0), perfil aislado en un `HOME` temporal, `WHALE_QUICK_CAROUSEL=1`, 5 ciclos. Se muestrea directamente `x` de la `Row` de la cinta cada ~4 ms. Cada ciclo pulsa Derecha, confirma movimiento, llama a `suspend_visuals()` antes de que acabe el desplazamiento (240 ms), muestrea 450 ms suspendido, llama a `resume_visuals()`, comprueba posición, ID del tile y primera pulsación (Izquierda). El `:2` estaba libre y no había procesos de Gemini; el producto en EGLFS y la TV no se tocaron.
+
+**Corrección de la prueba anterior.** [bench-0013-details.py](../tools/bench-0013-details.py) (`qml`) nunca suspendía: buscaba `set_visuals_suspended`, que no existe, y solo ponía el atributo `_visuals_suspended`, sin llamar a `suspend_visuals()`. Además `frameSwapped` no sirve con el backend software. Ese «0 / 0 / 0» y la conclusión de selección intacta no demuestran la suspensión.
+
+**Fallo confirmado (antes de la corrección).** `suspend_visuals()` solo pausa los `QAbstractAnimation` de la jerarquía de widgets; los `Behavior` de Qt Quick siguen corriendo. En los 5 ciclos:
+
+| Ciclo | Posiciones previas distintas (x) | Suspensión (ms / x) | x tras 450 ms suspendido | Avance durante la suspensión |
+|---|---|---|---|---|
+| 1 | 12 → −43,0 → −87,6 → −125,9 | 63,8 / −125,88 | −266,00 | −140,12 |
+| 2 | 12 → −43,0 → −87,6 → −123,7 | 64,5 / −123,66 | −266,00 | −142,34 |
+| 3 | 12 → −43,0 → −85,0 → −125,9 | 64,8 / −125,88 | −266,00 | −140,12 |
+| 4 | 12 → −43,0 → −87,6 → −125,9 | 60,5 / −125,88 | −266,00 | −140,12 |
+| 5 | 12 → −43,0 → −87,6 → −125,9 | 63,0 / −125,88 | −266,00 | −140,12 |
+
+La animación terminó suspendida en ~250 ms (13 valores distintos de `x`). `frameSwapped` siguió en 0, de modo que solo la lectura directa de `x` lo detecta. Tras reanudar, la posición final (−266) y el tile (`builtin-0` → `builtin-1`) eran correctos y la primera pulsación respondió en 22,6–25,2 ms.
+
+**Corrección mínima.** En [quick_carousel.qml](../src/media_center/ui/quick_carousel.qml): propiedad `suspended`; `x` de la cinta pasa de `Behavior` a una `NumberAnimation` explícita (`slide`) que se pausa/reanuda al cambiar `suspended` (los `Behavior` no admiten `paused`); si cambia el destino con la interfaz suspendida, o antes de 100 ms de arranque, la cinta salta sin animar. Los `Behavior` de ancho, alto y color tienen `enabled: !root.suspended`; los que ya estaban en curso terminan en ≤300 ms y no se pausan. En [main_window.py](../src/media_center/ui/main_window.py), `suspend_visuals()` / `resume_visuals()` ponen `suspended` en la raíz QML (`_set_quick_suspended`).
+
+**Tras la corrección (mismo banco, 5 ciclos).**
+
+| Ciclo | Posiciones previas distintas (x) | Suspensión (ms / x) | x suspendido (inicio → fin, 450 ms) | Reanudación (ms) | x final / destino | Tile por ID | 1.ª pulsación (ms) |
+|---|---|---|---|---|---|---|---|
+| 1 | 12 → −40,0 → −85,0 → −123,7 | 64,6 / −123,66 | −123,66 → −123,66 | 516,4 | −266 / −266 | `builtin-1` | 24,1 |
+| 2 | 12 → −40,0 → −85,0 → −123,7 | 62,6 / −123,66 | −123,66 → −123,66 | 514,3 | −266 / −266 | `builtin-1` | 24,0 |
+| 3 | 12 → −43,0 → −85,0 → −123,7 | 64,7 / −123,66 | −123,66 → −123,66 | 520,3 | −266 / −266 | `builtin-1` | 24,7 |
+| 4 | 12 → −43,0 → −85,0 → −123,7 | 60,4 / −123,66 | −123,66 → −123,66 | 512,8 | −266 / −266 | `builtin-1` | 23,0 |
+| 5 | 12 → −43,0 → −87,6 → −123,7 | 63,4 / −123,66 | −123,66 → −123,66 | 514,3 | −266 / −266 | `builtin-1` | 23,5 |
+
+`x` permanece congelada durante la suspensión y alcanza el destino tras reanudar; en cada ciclo la primera pulsación inicia el movimiento inverso (primer cambio de `x` en −211…−214). Según el orquestador y la fila de Codex/Gemini en STATUS, la regresión (`test-tile-catalog.py` 13/13, `test-ui-stability.py` 15/15 tras el fix de `transitions.py`), la selección suspendida y la verificación en EGLFS (5 ciclos) quedaron cerradas por ellos; el fallo de `check_handoff` era ajeno a este parche. Claude no repitió esas pruebas. Dato adicional: la prueba EGLFS de Gemini solo cuenta `frameSwapped`; una medición directa de `x` en EGLFS no se ha hecho.
+
 ## Resultados históricos
+
+### Comparación del fotograma de cierre en VNC
+
+Gemini/Antigravity repetirá la prueba en la sesión VNC `:2` recién reiniciada. Preparar dos copias aisladas de la misma revisión con los mismos cambios locales. Aplicar en una la corrección de suspensión de Claude y excluir de la otra únicamente esa corrección en `main_window.py` y `quick_carousel.qml`. Mantener intacto el árbol compartido.
+
+En cada copia, ejecutar `tools/test-ui-stability.py` por separado para `classic`, `widget` y `quick`, con `PYTHONPATH=src`, `DISPLAY=:2`, `QT_QPA_PLATFORM=xcb`, backend Quick por software y perfiles de prueba equivalentes. Registrar la revisión, el diferencial entre las copias y el resultado de `check_window` y `check_handoff` por modo. Si vuelve a fallar la comparación con negro, conservar la captura que activó la aserción. Comparar ambos grupos con el fallo observado antes del reinicio.
+
+**Resultados tras reiniciar VNC `:2` (`1920x1080`, `xcb`, `QT_QUICK_BACKEND=software`):**
+
+| Copia | Modo | `check_window` | `check_handoff` |
+|---|---|---|---|
+| `con_fix` (`/tmp/whale-src-0013`) | `classic` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+| `con_fix` (`/tmp/whale-src-0013`) | `widget` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+| `con_fix` (`/tmp/whale-src-0013`) | `quick` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+| `sin_fix` (`/tmp/whale-src-base`) | `classic` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+| `sin_fix` (`/tmp/whale-src-base`) | `widget` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+| `sin_fix` (`/tmp/whale-src-base`) | `quick` | PASS | FAIL (`Handoff closed before the window was fully black`) |
+
+Conclusión: el fallo es idéntico en las 6 ejecuciones (con y sin el fix de suspensión de Claude, y antes y después de reiniciar VNC `:2`), por lo que no está causado por la corrección de suspensión QML.
+
+**Tras la corrección de `transitions.py` (negro exacto antes de cerrar, 5 repeticiones por modo en VNC `:2`, `/tmp/whale-src-0013`):**
+
+| Modo | Repeticiones | Resultado |
+|---|---:|---|
+| `classic` | 5 | **5/5 PASS** (`check_window` + `check_handoff` negro exacto) |
+| `widget` | 5 | **5/5 PASS** (`check_window` + `check_handoff` negro exacto) |
+| `quick` | 5 | **5/5 PASS** (`check_window` + `check_handoff` negro exacto) |
 
 - **8f0019e, VNC :2.** Pasaron los tres modos con fondo prerender, cambios de tema y pruebas de recuperación. A 1080p el tiempo de mostrar el menú pasó de 122 a 91 ms (clásico), de 130 a 103 ms (QWidget) y de 165 a 127 ms (Qt Quick). Se observó más PSS tras cambios repetidos en Qt Quick. La prueba no acredita una reducción sostenida de memoria.
 - **Partículas, X11.** Con 75 partículas a 4K, la mediana de CPU por fotograma pasó de 1,390 a 1,324 ms en la prueba de avance, repintado y eventos. Las capturas comparadas coincidieron. El repintado completo registró 10,028 ms en el mismo montaje.

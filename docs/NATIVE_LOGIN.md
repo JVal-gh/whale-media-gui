@@ -83,3 +83,34 @@ Para volver manualmente desde SSH o tty2, ejecuta `bash install.sh --x11`
 desde el repositorio y después `sudo reboot`. Si no tienes el repositorio,
 ejecuta `sudo systemctl set-default graphical.target` y reinicia. Se conservan
 los paquetes, el monitor del mando y los ajustes del usuario.
+## Silent Boot experimental en tty3
+
+El supervisor admite `WHALE_SILENT_BOOT=1` en el entorno del lanzador nativo. El valor predeterminado conserva el arranque existente. Con `--prepare-tty3`, después de adquirir la salida física, limpia la consola con fondo negro y oculta el cursor. Al salir del contexto, incluso por excepción, restablece los atributos de texto y muestra el cursor. Para revertir la opción, retirar la variable del entorno del lanzador antes del siguiente arranque.
+
+Esta primera etapa cubre desde la entrada al supervisor. Queda medir en la TV el intervalo anterior (getty, PAM y shell), la transición DRM al primer fotograma y el comportamiento tras un cierre abrupto. El flujo de login manual y los registros requieren comprobación durante el ensayo físico.
+
+### Recorrido anterior al supervisor en el NUC
+
+Inspección por SSH en modo de lectura, sin iniciar una sesión nueva en tty3.
+
+| Etapa | Configuración observada | Consecuencia para Silent Boot |
+|---|---|---|
+| getty | El override de tty3 usa un wrapper con autologin de un solo uso. La versión instalada crea `/run/whale-login-once` antes de `chvt 3`; la plantilla del repo lo crea después. Ambas ramas de agetty usan `--noclear`. Existe `/etc/issue`. | Si falla el cambio de VT, el wrapper instalado ya ha consumido el intento automático. Probar por separado el primer acceso y el siguiente prompt manual. |
+| login y PAM | La pila `/etc/pam.d/login` incluye dos llamadas a `pam_motd` y una a `pam_mail`. Existen tanto `/run/motd.dynamic` como `/etc/motd`. | Son posibles fuentes de texto antes de Bash. Confirmar con una observación en pantalla cuáles aparecen durante el autologin. |
+| Bash | El usuario usa `/bin/bash`. El perfil global carga los scripts de `/etc/profile.d`. En el NUC falta `whale-native.sh` en ese directorio. El enganche está en `~/.profile`, después de cargar `~/.bashrc`, y carga `~/whale-native/packaging/whale-profile.sh`. | En el NUC hay más código de inicio antes del lanzador que en la instalación descrita por la plantilla. Un cambio limitado al perfil empaquetado puede dejar intacta esa ventana. |
+
+Para validar en TV, registrar la secuencia desde el cambio a tty3 hasta el primer fotograma EGLFS en autologin y repetir con login manual. Anotar por separado el texto previo al login, los avisos de sesión y la salida del lanzador. Elegir el punto de intervención después de identificar el primer texto visible. Conservar el prompt de recuperación y los avisos administrativos en las demás sesiones.
+
+### Ensayo físico de Silent Boot
+
+1. Acordar la ventana de uso de la TV y el reinicio antes de empezar. Confirmar acceso de rescate y anotar qué copia del supervisor usa el lanzador, si recibe `--prepare-tty3` y el valor efectivo de `WHALE_SILENT_BOOT`. Si falta alguno de estos datos, marcarlo como desconocido. Un cambio de despliegue o de servicios requiere autorización aparte.
+2. Encuadrar solo la pantalla y comenzar a grabar antes del arranque autorizado. En la primera pasada, dejar que tty3 entre por autologin. Revisar la grabación fotograma a fotograma hasta la primera imagen reconocible de Whale. Tomar como referencia temporal la primera aparición identificable de tty3 o, si no se distingue, el inicio de la grabación. Anotar la referencia y la frecuencia de la grabación.
+3. Registrar cada cambio visible en orden, incluidos cursor, destellos, intervalos negros, pérdida de señal y texto fugaz. Transcribir solo lo legible, omitiendo datos personales. Atribuir una línea a getty, PAM, Bash o al lanzador solo si hay evidencia. Anotar por separado el instante de la primera imagen de Whale. Si aparece XFCE o se pierde la señal hasta el final, dejar el primer fotograma EGLFS como pendiente.
+4. En la misma sesión de arranque, respetar los cinco minutos de la comprobación inicial si está activa. Cuando esté autorizado cerrar la sesión física, salir normalmente de Whale. El autologin de un solo uso ya está consumido. En el siguiente prompt de tty3 comprobar desde la distancia habitual que se leen el prompt y el nombre al escribir, que el cursor se distingue y que al pulsar Intro aparece una petición de contraseña legible. Pausar la grabación para introducir las credenciales y comprobar que la contraseña no tiene eco. Reanudar tras autenticarse y observar la vuelta a Whale. Si el prompt no se puede leer, detener la prueba antes de introducir credenciales.
+
+| Pasada | Tiempo desde la referencia | Texto o imagen observados | Origen probable y evidencia |
+|---|---|---|---|
+| Autologin | | | |
+| Manual | | | |
+
+Añadir una fila por cambio. Evaluar por separado si la grabación muestra texto de consola durante el autologin y si el login manual permite leer ambos prompts y completar el acceso. Registrar como inconclusa cualquier parte que la captura o la observación directa no permita evaluar.
