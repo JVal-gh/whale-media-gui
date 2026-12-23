@@ -1,5 +1,45 @@
 # Changelog / Historial
 
+## v0.0.13.2
+
+### English
+
+- Add a floating overlay menu and on-screen keyboard (`kiosk_bar.py`, `GtkLayerShell` `Layer.OVERLAY`, `KeyboardMode.NONE`, `SIGUSR1`, `--no-menu`, QWERTY/symbols/accents with `wtype`) for WebKit/Cog sessions, toggled via `kiosk/overlay_controls` in Options. Verified with `tools/test-kiosk-overlay.py` (9/9) and in VNC `:2`.
+- Add a display sleep button (`☽`) next to logout (`carousel` and `classic`), the new **Display** subpage in `ThemeOptionsDialog` (`screen/sleep_minutes` and `screen/drm_wake_reset` with `DRM_HOTPLUG_RESTART_STATUS = 45` toward `supervisor.py` on EGLFS), translations and `tools/test-display-sleep.py` (4/4).
+- Update `ROADMAP.md` to reflect real `tty3`/autologin and LightDM fallback verification on hardware, `labwc` + `cog` + `kiosk_bar` migration and `v0.0.13.1` progress.
+
+Pending physical validation on TV: HDMI 2.0 hotplug recovery, hidden cursor and gear dropdown, display sleep/wake, kiosk overlay/OSK, Moonlight timing/return and WPE/Cog 4K60/input.
+
+### Español
+
+- Añade menú flotante y teclado en pantalla (`kiosk_bar.py`, `GtkLayerShell` `Layer.OVERLAY`, `KeyboardMode.NONE`, `SIGUSR1`, `--no-menu`, QWERTY/símbolos/tildes con `wtype`) en sesiones WebKit/Cog, activable desde `kiosk/overlay_controls` en Opciones. Validado con `tools/test-kiosk-overlay.py` (9/9) y en VNC `:2`.
+- Añade el botón de suspensión de pantalla (`☽`) junto a cerrar sesión (`carousel` y `classic`), la nueva subpágina **Pantalla** en `ThemeOptionsDialog` (`screen/sleep_minutes` y `screen/drm_wake_reset` con `DRM_HOTPLUG_RESTART_STATUS = 45` hacia `supervisor.py` en EGLFS), traducciones y `tools/test-display-sleep.py` (4/4).
+- Actualiza `ROADMAP.md` para reflejar la verificación real en hardware de `tty3`/autologin y el fallback a LightDM, la migración a `labwc` + `cog` + `kiosk_bar` y el avance de `v0.0.13.1`.
+
+Pendiente de validación física en TV: recuperación hotplug HDMI 2.0, cursor oculto y desplegable del engranaje, suspensión/despertar de pantalla, menú flotante/OSK en kiosco, tiempos/retorno de Moonlight y WPE/Cog 4K60/entrada.
+
+## v0.0.13.1
+
+### English
+
+- Hide the mouse cursor in Whale by default on EGLFS (`QT_QPA_EGLFS_HIDECURSOR=1`) and centralize cursor hiding (`_set_cursor_hidden`) in `MainWindow`, restoring it on desktop exit or close.
+- Add Reboot (`↻`) and Shutdown (`⏻`) buttons to the gear dropdown (`header_dropdown` floating container) with keyboard/controller/mouse navigation, translations and `PowerConfirmationDialog`.
+- Scale `kiosk_bar`, `labwc` menus/OSD and `cog` (`--scale=FACTOR`) responsively across 1080p–4K; fix GTK3 contrast on the "Back to Whale" button and the `Gtk-CRITICAL` warning on `SIGTERM`.
+- Add automatic HDMI 2.0 (4K60 SCDC) recovery on EGLFS via `drm_hotplug.py` (`DrmHotplugMonitor` on `NETLINK_KOBJECT_UEVENT` + sysfs `disconnected→connected`, `DPMS OFF` + `drmModeSetCrtc(fb=0)` reset without consuming failure retries, and `SIGUSR1` restart preserving the selected tile by ID).
+- Start the session D-Bus/portals (GTK and Desktop) inside `labwc` for Moonlight, removing the ~25 s portal timeout in headless tests.
+
+Pending physical validation on TV: HDMI 2.0 hotplug recovery, hidden cursor and gear dropdown, Moonlight open/return timing, WPE/Cog at 4K60/input, and the Xbox controller fix in the floating desktop menu (`Ctrl+Alt+M`).
+
+### Español
+
+- Oculta el cursor del ratón en Whale por defecto en EGLFS (`QT_QPA_EGLFS_HIDECURSOR=1`) y centraliza la ocultación (`_set_cursor_hidden`) en `MainWindow`, restaurándolo al salir al escritorio o cerrar.
+- Añade los botones Reiniciar (`↻`) y Apagar (`⏻`) al desplegable del engranaje (`header_dropdown` flotante) con navegación por teclado, mando y ratón, traducciones y `PowerConfirmationDialog`.
+- Escala de forma responsive `kiosk_bar`, los menús/OSD de `labwc` y `cog` (`--scale=FACTOR`) entre 1080p y 4K; corrige el contraste GTK3 del botón «Volver a Whale» y el aviso `Gtk-CRITICAL` en `SIGTERM`.
+- Añade recuperación automática de HDMI 2.0 (4K60 SCDC) en EGLFS mediante `drm_hotplug.py` (`DrmHotplugMonitor` sobre `NETLINK_KOBJECT_UEVENT` + sysfs `disconnected→connected`, reseteo `DPMS OFF` + `drmModeSetCrtc(fb=0)` sin consumir intentos de fallo y reinicio con `SIGUSR1` conservando el tile por ID).
+- Inicia el bus D-Bus/portales (GTK y Desktop) dentro de `labwc` para Moonlight, eliminando el retardo de ~25 s por timeout de portal en pruebas headless.
+
+Pendiente de validación física en TV: recuperación hotplug HDMI 2.0, cursor oculto y desplegable del engranaje, tiempos de apertura/retorno de Moonlight, WPE/Cog a 4K60/entrada y la detección del mando Xbox en el menú flotante de escritorio (`Ctrl+Alt+M`).
+
 ## v0.0.13
 
 ### English

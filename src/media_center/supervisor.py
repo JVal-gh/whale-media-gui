@@ -1,6 +1,7 @@
 """Run one Whale instance in the current graphical session."""
 
 import argparse
+import configparser
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import fcntl
@@ -461,8 +462,29 @@ def run_moonlight() -> int:
         return supervise_session(command, "Moonlight on labwc", env=env)
 
 
+def _read_kiosk_overlay_controls() -> bool:
+    """Read kiosk/overlay_controls from QSettings INI (default True)."""
+    config_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    ini_path = config_root / "MediaCenter" / "MediaCenterUI.conf"
+    if not ini_path.is_file():
+        return True
+    parser = configparser.RawConfigParser()
+    try:
+        parser.read(ini_path, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return True
+    if parser.has_option("kiosk", "overlay_controls"):
+        raw = parser.get("kiosk", "overlay_controls").strip().lower()
+        return raw not in ("0", "false", "no", "off")
+    return True
+
+
 def run_web_kiosk(url: str, *, title: str = "Web", accent: str = "#88a9ff") -> int:
-    command, env = wpe_kiosk_launch(url, title=title, accent=accent, use_labwc=True, nested=False)
+    overlay_controls = _read_kiosk_overlay_controls()
+    command, env = wpe_kiosk_launch(
+        url, title=title, accent=accent, use_labwc=True, nested=False,
+        overlay_controls=overlay_controls,
+    )
     return supervise_session(command, "WPE/Cog on labwc", env=env)
 
 

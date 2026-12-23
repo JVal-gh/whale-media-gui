@@ -22,7 +22,7 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.13.1|Version: 0.0.13.1
+Versión: 0.0.13.2|Version: 0.0.13.2
 El mando está desactivado en esta sesión.|Controller capture is disabled in this session.
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
@@ -158,6 +158,18 @@ Modo seguro X11|X11 failsafe
 Forzar el modo X11-Fallback|Force X11-Fallback mode
 Volver a Whale|Return to Whale
 Volver al modo original|Return to the original mode
+Suspender pantalla|Sleep display
+Pantalla|Display
+Apagado automático de pantalla|Automatic display sleep
+Elige cada cuánto tiempo apagar la pantalla|Choose when to turn off the display
+Sin apagado|Never
+5 min|5 min
+15 min|15 min
+30 min|30 min
+1 h|1 h
+2 h|2 h
+Recuperación DRM (HDMI 2.0) al despertar|DRM recovery (HDMI 2.0) on wake
+Menú flotante y teclado en pantalla en WebKit/Cog|Floating menu and on-screen keyboard in WebKit/Cog
 No se pudo iniciar el modo X11-Fallback.|Could not start X11-Fallback mode.
 El modo X11-Fallback requiere iniciar Whale con el supervisor.|X11-Fallback mode requires launching Whale with the supervisor.
 Whale ya está en modo X11.|Whale is already running on X11.

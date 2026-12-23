@@ -8,6 +8,8 @@ La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs
 
 La [versión 0.0.13](CHANGELOG.md#v0013) integra `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), corrige el último fotograma negro en los traspasos supervisados, congela la cinta QML durante la suspensión y carga la página «Acerca de» bajo demanda.
 
+La [versión 0.0.13.2](CHANGELOG.md#v00132) añade menú flotante y teclado en pantalla en WebKit/Cog (`kiosk/overlay_controls`), control de suspensión de pantalla (`☽` y subpágina **Pantalla** con recuperación DRM al despertar), cursor oculto en EGLFS, Reiniciar/Apagar en el engranaje y recuperación automática HDMI 2.0 por hotplug (`drm_hotplug.py`).
+
 La rama `refactor/stability` añade el bloqueo exclusivo de la salida física EGLFS, la recuperación tras el arranque, la limpieza de procesos descendientes de XFCE y `labwc` y una política de captura del mando por sesión. El escaneo usa sysfs para descartar otros dispositivos. En el NUC, sin un mando Xbox accesible, el percentil 95 bajó de 52,052 ms a 1,686 ms. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para ver las condiciones de la prueba y la [guía de inicio nativo](docs/NATIVE_LOGIN.md) para configurar y recuperar el arranque.
 
 Whale Media GUI es una interfaz multimedia a pantalla completa para Debian y XFCE, desarrollada con Python y PySide6. Permite navegar con mando Xbox, teclado y ratón.

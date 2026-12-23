@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ..input.controller import Controller
 from ..handoff import (
-    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV,
     RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
@@ -42,6 +42,12 @@ from .accent import COLORS, accent_color, accent_tint, themed_stylesheet
 from .responsive import scale_stylesheet
 from ..input.mapping import load_mapping
 from ..services.applications import ApplicationService
+from ..services.display_sleep import (
+    SCREEN_SLEEP_OPTIONS,
+    normalize_screen_sleep_minutes,
+    screen_sleep_label,
+    set_display_dpms,
+)
 from ..services.window_watch import WindowWatch
 from ..services.identity import network_identity, xbox_battery
 from ..services.query import BackgroundQuery
@@ -651,6 +657,12 @@ class CarouselHomePage(QWidget):
         self.logout.setText("⇥")
         self.logout.setToolTip("Cerrar sesión y volver a LightDM")
         self.logout.clicked.connect(lambda: self.logoutRequested.emit())
+        self.sleep_screen = HeaderToolButton()
+        self.sleep_screen.setFixedSize(60, 54)
+        self.sleep_screen.setObjectName("logoutButton")
+        self.sleep_screen.setText("☽")
+        self.sleep_screen.setToolTip("Suspender pantalla")
+        self.sleep_screen.clicked.connect(lambda: self.window().request_screen_sleep())
         self.close_ui = HeaderToolButton()
         self.close_ui.setFixedSize(60, 54)
         self.close_ui.setObjectName("logoutButton")
@@ -697,6 +709,7 @@ class CarouselHomePage(QWidget):
         dropdown_layout.setSpacing(6)
         dropdown_layout.addWidget(self.close_ui)
         dropdown_layout.addWidget(self.logout)
+        dropdown_layout.addWidget(self.sleep_screen)
         dropdown_layout.addWidget(self.reboot)
         dropdown_layout.addWidget(self.poweroff)
         self.header_dropdown.hide()
@@ -1035,7 +1048,7 @@ class CarouselHomePage(QWidget):
         px = lambda value: max(1, round(value * self.scale))
         layout_config = layout_config or {}
         self.header_widget.setFixedHeight(px(max(174, layout_config.get("header_height", 114))))
-        for button in (self.settings, self.close_ui, self.logout, self.reboot, self.poweroff):
+        for button in (self.settings, self.close_ui, self.logout, self.sleep_screen, self.reboot, self.poweroff):
             button.setFixedSize(px(60), px(54))
         self.header_dropdown.layout().setSpacing(px(6))
         self.clock.setFixedHeight(px(54))
@@ -1305,8 +1318,11 @@ class ThemeOptionsDialog(QDialog):
         else:
             self.failsafe_option = MediaCard("↻", "Modo seguro X11", "Forzar el modo X11-Fallback")
         self.failsafe_option.clicked.connect(lambda: self.activate_option(7))
+        self.screen_sleep_option = MediaCard("☽", "Pantalla", "Apagado automático de pantalla")
+        self.screen_sleep_option.clicked.connect(lambda: self.activate_option(8))
         self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option,
-                             self.volume_option, self.language_option, self.about_option, self.failsafe_option]
+                             self.volume_option, self.language_option, self.about_option, self.failsafe_option,
+                             self.screen_sleep_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -1378,6 +1394,31 @@ class ThemeOptionsDialog(QDialog):
         self.language_list.itemClicked.connect(lambda _: self.apply_language())
         language_layout.addWidget(self.language_list, 1)
         self.pages.addWidget(self.language_page)
+        self.screen_sleep_page = QWidget()
+        screen_sleep_layout = QVBoxLayout(self.screen_sleep_page)
+        screen_sleep_layout.setContentsMargins(0, 0, 0, 0)
+        screen_sleep_title = QLabel("Pantalla")
+        screen_sleep_title.setObjectName("title")
+        screen_sleep_layout.addWidget(screen_sleep_title)
+        screen_sleep_layout.addWidget(QLabel("Elige cada cuánto tiempo apagar la pantalla"))
+        self.screen_sleep_list = QListWidget()
+        self.screen_sleep_list.addItems([label for _, label in SCREEN_SLEEP_OPTIONS])
+        stored_sleep = normalize_screen_sleep_minutes(
+            QSettings("MediaCenter", "MediaCenterUI").value("screen/sleep_minutes", 0)
+        )
+        sleep_row = next((i for i, (m, _) in enumerate(SCREEN_SLEEP_OPTIONS) if m == stored_sleep), 0)
+        self.screen_sleep_list.setCurrentRow(sleep_row)
+        self.screen_sleep_list.itemClicked.connect(lambda _: self.apply_screen_sleep())
+        screen_sleep_layout.addWidget(self.screen_sleep_list, 1)
+        self.screen_drm_reset_check = QCheckBox("Recuperación DRM (HDMI 2.0) al despertar")
+        self.screen_drm_reset_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.screen_drm_reset_check.setChecked(
+            QSettings("MediaCenter", "MediaCenterUI").value("screen/drm_wake_reset", True, type=bool)
+        )
+        self.screen_drm_reset_check.clicked.connect(self.toggle_screen_drm_reset)
+        screen_sleep_layout.addWidget(self.screen_drm_reset_check, 0, Qt.AlignmentFlag.AlignLeft)
+        self._screen_sleep_focus_drm = False
+        self.pages.addWidget(self.screen_sleep_page)
         self.interface_page = QWidget()
         interface_layout = QVBoxLayout(self.interface_page)
         interface_layout.setContentsMargins(0, 0, 0, 0)
@@ -1415,6 +1456,13 @@ class ThemeOptionsDialog(QDialog):
         self.quick_check.setChecked(QSettings("MediaCenter", "MediaCenterUI").value("carousel/quick", False, type=bool))
         self.quick_check.clicked.connect(self.toggle_quick_carousel)
         interface_layout.addWidget(self.quick_check, 0, Qt.AlignmentFlag.AlignLeft)
+        self.kiosk_overlay_check = QCheckBox("Menú flotante y teclado en pantalla en WebKit/Cog")
+        self.kiosk_overlay_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.kiosk_overlay_check.setChecked(
+            QSettings("MediaCenter", "MediaCenterUI").value("kiosk/overlay_controls", True, type=bool)
+        )
+        self.kiosk_overlay_check.clicked.connect(self.toggle_kiosk_overlay_controls)
+        interface_layout.addWidget(self.kiosk_overlay_check, 0, Qt.AlignmentFlag.AlignLeft)
         self.graphics_status = QLabel(QApplication.instance().property("renderer") or "CPU")
         self.graphics_status.setObjectName("subtitle")
         interface_layout.addWidget(self.graphics_status)
@@ -1579,7 +1627,7 @@ class ThemeOptionsDialog(QDialog):
         about_title = QLabel("Whale Media GUI")
         about_title.setObjectName("title")
         about_layout.addWidget(about_title)
-        for line in ("Versión: 0.0.13.1", "Creador: JVal-gh · Colaboración: Codex, Claude y Gemini/Antigravity", "Licencia: GPLv3",
+        for line in ("Versión: 0.0.13.2", "Creador: JVal-gh · Colaboración: Codex, Claude y Gemini/Antigravity", "Licencia: GPLv3",
                      "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"):
             about_layout.addWidget(QLabel(line))
         about_layout.addStretch(1)
@@ -1790,9 +1838,9 @@ class ThemeOptionsDialog(QDialog):
             if dy > 0 and self.interface_index < len(self.interface_tiles):
                 self.interface_column = self.interface_index
                 self.interface_index = len(self.interface_tiles)
-            elif dy > 0 and self.interface_index == len(self.interface_tiles):
+            elif dy > 0 and self.interface_index < len(self.interface_tiles) + 2:
                 self.interface_index += 1
-            elif dy < 0 and self.interface_index == len(self.interface_tiles) + 1:
+            elif dy < 0 and self.interface_index > len(self.interface_tiles):
                 self.interface_index -= 1
             elif dy < 0 and self.interface_index == len(self.interface_tiles):
                 self.interface_index = self.interface_column
@@ -1805,6 +1853,22 @@ class ThemeOptionsDialog(QDialog):
         if self.pages.currentWidget() is self.language_page:
             row = self.language_list.currentRow()
             self.language_list.setCurrentRow(max(0, min(1, row + (dy or dx))))
+            return
+        if self.pages.currentWidget() is self.screen_sleep_page:
+            delta = dy or dx
+            if self._screen_sleep_focus_drm:
+                if delta < 0:
+                    self._screen_sleep_focus_drm = False
+                    self._focus_screen_sleep()
+                return
+            row = self.screen_sleep_list.currentRow()
+            if delta > 0 and row >= len(SCREEN_SLEEP_OPTIONS) - 1:
+                self._screen_sleep_focus_drm = True
+                self._focus_screen_sleep()
+                return
+            self.screen_sleep_list.setCurrentRow(
+                max(0, min(len(SCREEN_SLEEP_OPTIONS) - 1, row + delta))
+            )
             return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.move_focus(dx, dy)
@@ -1826,8 +1890,9 @@ class ThemeOptionsDialog(QDialog):
             return
         if self.pages.currentWidget() is self.options_page:
             row, col = divmod(self.options_index, 4)
+            max_row = (len(self.option_tiles) - 1) // 4
             if dy:
-                row = max(0, min(1, row + (1 if dy > 0 else -1)))
+                row = max(0, min(max_row, row + (1 if dy > 0 else -1)))
             if dx:
                 col = max(0, min(3, col + (1 if dx > 0 else -1)))
             self.options_index = min(len(self.option_tiles) - 1, row * 4 + col)
@@ -1865,6 +1930,13 @@ class ThemeOptionsDialog(QDialog):
         if self.pages.currentWidget() is self.language_page:
             self.apply_language()
             return
+        if self.pages.currentWidget() is self.screen_sleep_page:
+            if self._screen_sleep_focus_drm:
+                self.screen_drm_reset_check.toggle()
+                self.toggle_screen_drm_reset(self.screen_drm_reset_check.isChecked())
+                return
+            self.apply_screen_sleep()
+            return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.activate()
             return
@@ -1891,6 +1963,9 @@ class ThemeOptionsDialog(QDialog):
         self.options_index = index
         self._focus_option()
         if index == 0:
+            self.kiosk_overlay_check.setChecked(
+                QSettings("MediaCenter", "MediaCenterUI").value("kiosk/overlay_controls", True, type=bool)
+            )
             self.pages.setCurrentWidget(self.interface_page)
             self._focus_interface()
         elif index == 1:
@@ -1912,6 +1987,15 @@ class ThemeOptionsDialog(QDialog):
             self.about_close.setFocus(Qt.FocusReason.OtherFocusReason)
         elif index == 7:
             self.parent().open_x11_failsafe()
+        elif index == 8:
+            settings = QSettings("MediaCenter", "MediaCenterUI")
+            stored_sleep = normalize_screen_sleep_minutes(settings.value("screen/sleep_minutes", 0))
+            sleep_row = next((i for i, (m, _) in enumerate(SCREEN_SLEEP_OPTIONS) if m == stored_sleep), 0)
+            self.screen_sleep_list.setCurrentRow(sleep_row)
+            self.screen_drm_reset_check.setChecked(settings.value("screen/drm_wake_reset", True, type=bool))
+            self._screen_sleep_focus_drm = False
+            self.pages.setCurrentWidget(self.screen_sleep_page)
+            self._focus_screen_sleep()
 
     def _focus_option(self) -> None:
         for index, tile in enumerate(self.option_tiles):
@@ -1934,7 +2018,7 @@ class ThemeOptionsDialog(QDialog):
         if self.pages.currentWidget() is self.interface_page:
             self.pages.setCurrentWidget(self.options_page)
             return
-        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.about_page):
+        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.screen_sleep_page, self.about_page):
             self.pages.setCurrentWidget(self.options_page)
         else:
             self.close()
@@ -1950,6 +2034,10 @@ class ThemeOptionsDialog(QDialog):
         self.quick_check.style().unpolish(self.quick_check)
         self.quick_check.style().polish(self.quick_check)
         self.quick_check.update()
+        self.kiosk_overlay_check.setProperty("chosen", self.interface_index == len(self.interface_tiles) + 2)
+        self.kiosk_overlay_check.style().unpolish(self.kiosk_overlay_check)
+        self.kiosk_overlay_check.style().polish(self.kiosk_overlay_check)
+        self.kiosk_overlay_check.update()
         if self.pages.currentWidget() is self.interface_page:
             self.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -1967,7 +2055,17 @@ class ThemeOptionsDialog(QDialog):
         self.interface_index = len(self.interface_tiles) + 1
         self._focus_interface()
 
+    def toggle_kiosk_overlay_controls(self, enabled):
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("kiosk/overlay_controls", bool(enabled))
+        settings.sync()
+        self.interface_index = len(self.interface_tiles) + 2
+        self._focus_interface()
+
     def open_interface_choice(self, index):
+        if index == len(self.interface_tiles) + 2:
+            self.kiosk_overlay_check.click()
+            return
         if index == len(self.interface_tiles) + 1:
             self.quick_check.click()
             return
@@ -2178,6 +2276,35 @@ class ThemeOptionsDialog(QDialog):
         settings.setValue("accent", color)
         settings.sync()
         self.parent().restart_interface()
+
+    def _focus_screen_sleep(self) -> None:
+        self.screen_drm_reset_check.setProperty("chosen", self._screen_sleep_focus_drm)
+        self.screen_drm_reset_check.style().unpolish(self.screen_drm_reset_check)
+        self.screen_drm_reset_check.style().polish(self.screen_drm_reset_check)
+        self.screen_drm_reset_check.update()
+        if self._screen_sleep_focus_drm:
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            self.screen_sleep_list.setFocus()
+
+    def toggle_screen_drm_reset(self, enabled: bool) -> None:
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("screen/drm_wake_reset", bool(enabled))
+        settings.sync()
+        self.parent().apply_screen_drm_wake_reset(bool(enabled))
+        self._screen_sleep_focus_drm = True
+        self._focus_screen_sleep()
+
+    def apply_screen_sleep(self) -> None:
+        row = max(0, min(len(SCREEN_SLEEP_OPTIONS) - 1, self.screen_sleep_list.currentRow()))
+        minutes, label = SCREEN_SLEEP_OPTIONS[row]
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("screen/sleep_minutes", minutes)
+        settings.sync()
+        self.parent().apply_screen_sleep_timeout(minutes)
+        self.pages.setCurrentWidget(self.options_page)
+        self._focus_option()
+        self.parent().show_runtime_notice(f"Pantalla: {label}")
 
     def apply_language(self) -> None:
         language = "en" if self.language_list.currentRow() == 1 else "es"
@@ -2503,7 +2630,7 @@ class MainWindow(QMainWindow):
         self.watch_timer.timeout.connect(self._check_external_window)
         self.controller.shortcut_requested.connect(self.open_shortcut_menu)
         self.external_text = ExternalTextSender(lambda: self.controller.desktop, self)
-        self.controller.activity.connect(lambda: self.set_input_mode("controller"))
+        self.controller.activity.connect(self._on_controller_activity)
         QApplication.instance().focusChanged.connect(self._controller_text_focus)
         self.controller.desktop_activity.connect(self.desktop_controller_activity)
         self.controller.desktop_clicked.connect(self._check_text_click)
@@ -2544,6 +2671,20 @@ class MainWindow(QMainWindow):
         self.clock_timer = QTimer(self)
         self.clock_timer.timeout.connect(self.update_clock)
         self.clock_timer.start(1000)
+        self._screen_sleeping = False
+        self._screen_sleep_minutes = normalize_screen_sleep_minutes(
+            QSettings("MediaCenter", "MediaCenterUI").value("screen/sleep_minutes", 0)
+        )
+        self._screen_drm_wake_reset = QSettings("MediaCenter", "MediaCenterUI").value(
+            "screen/drm_wake_reset", True, type=bool
+        )
+        self._screen_sleep_overlay = QWidget(self)
+        self._screen_sleep_overlay.setStyleSheet("background-color: #000000;")
+        self._screen_sleep_overlay.hide()
+        self._screen_sleep_timer = QTimer(self)
+        self._screen_sleep_timer.setSingleShot(True)
+        self._screen_sleep_timer.timeout.connect(self._on_screen_sleep_timeout)
+        self._reset_screen_sleep_timer()
 
     def _build(self) -> None:
         self.home_pages = QStackedWidget()
@@ -2570,6 +2711,7 @@ class MainWindow(QMainWindow):
             self.settings_button = page.settings
             self.close_button = page.close_ui
             self.logout_button = page.logout
+            self.sleep_button = page.sleep_screen
             self.reboot_button = page.reboot
             self.poweroff_button = page.poweroff
             self.header_dropdown = page.header_dropdown
@@ -2627,6 +2769,12 @@ class MainWindow(QMainWindow):
         self.logout_button.setObjectName("logoutButton")
         self.logout_button.setToolTip("Cerrar sesión y volver a LightDM")
         self.logout_button.clicked.connect(self.logout_to_lightdm)
+        self.sleep_button = HeaderToolButton()
+        self.sleep_button.setFixedSize(60, 54)
+        self.sleep_button.setText("☽")
+        self.sleep_button.setObjectName("logoutButton")
+        self.sleep_button.setToolTip("Suspender pantalla")
+        self.sleep_button.clicked.connect(self.request_screen_sleep)
         self.close_button = HeaderToolButton()
         self.close_button.setFixedSize(60, 54)
         self.close_button.setText("×")
@@ -2658,6 +2806,7 @@ class MainWindow(QMainWindow):
         dropdown_layout.setSpacing(6)
         dropdown_layout.addWidget(self.close_button)
         dropdown_layout.addWidget(self.logout_button)
+        dropdown_layout.addWidget(self.sleep_button)
         dropdown_layout.addWidget(self.reboot_button)
         dropdown_layout.addWidget(self.poweroff_button)
         self.header_dropdown.hide()
@@ -2880,7 +3029,7 @@ class MainWindow(QMainWindow):
 
     def _header_buttons(self):
         return (self.settings_button, self.close_button, self.logout_button,
-                self.reboot_button, self.poweroff_button)
+                self.sleep_button, self.reboot_button, self.poweroff_button)
 
     def _position_header_dropdown(self) -> None:
         dropdown = getattr(self, "header_dropdown", None)
@@ -3030,6 +3179,7 @@ class MainWindow(QMainWindow):
             self.open_quick_menu,
             lambda: self.request_power_action("close"),
             self.logout_to_lightdm,
+            self.request_screen_sleep,
             lambda: self.request_power_action("reboot"),
             lambda: self.request_power_action("poweroff"),
         )
@@ -3140,7 +3290,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._finish_session_handoff)
         return True
 
-    def restart_interface(self) -> None:
+    def restart_interface(self, exit_status: int = RESTART_EXIT_STATUS) -> None:
         if self._handoff_pending:
             return
         if self.restart_focus_path:
@@ -3154,7 +3304,7 @@ class MainWindow(QMainWindow):
                 logging.getLogger(__name__).warning("Could not save focus for restart: %s", error)
         self._handoff_pending = True
         self.controller.release()
-        QTimer.singleShot(0, lambda: self._finish_session_handoff(RESTART_EXIT_STATUS))
+        QTimer.singleShot(0, lambda: self._finish_session_handoff(exit_status))
 
     def _finish_session_handoff(self, status: int = HANDOFF_EXIT_STATUS) -> None:
         if self._handoff_curtain is not None:
@@ -3528,6 +3678,16 @@ class MainWindow(QMainWindow):
         return size
 
     def eventFilter(self, watched, event):
+        if event.type() in (
+            QEvent.Type.KeyPress,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseMove,
+            QEvent.Type.Wheel,
+        ):
+            if getattr(self, "_screen_sleeping", False):
+                self.wake_screen_sleep()
+                return True
+            self._reset_screen_sleep_timer()
         if (isinstance(watched, (QDialog, SystemSettings)) and self.isAncestorOf(watched)
                 and event.type() in (QEvent.Type.Show, QEvent.Type.Hide)):
             QTimer.singleShot(0, self._update_quick_ribbon_visibility)
@@ -3647,7 +3807,7 @@ class MainWindow(QMainWindow):
 
     def _set_header_caption(self, buttons, index):
         label = self.header_caption
-        texts = ("Opciones", "Cerrar Media Center", "Cerrar sesión", "Reiniciar", "Apagar")
+        texts = ("Opciones", "Cerrar Media Center", "Cerrar sesión", "Suspender pantalla", "Reiniciar", "Apagar")
         text = texts[index] if index is not None and 0 <= index < len(texts) else ""
         if label not in self._caption_animations:
             effect = QGraphicsOpacityEffect(label)
@@ -3910,6 +4070,66 @@ class MainWindow(QMainWindow):
         if self.active_theme == "carousel":
             self.carousel_header_index = None
             self._focus_card()
+
+    def _on_controller_activity(self) -> None:
+        self.set_input_mode("controller")
+        if getattr(self, "_screen_sleeping", False):
+            self.wake_screen_sleep()
+            return
+        self._reset_screen_sleep_timer()
+
+    def apply_screen_sleep_timeout(self, minutes: int) -> None:
+        self._screen_sleep_minutes = normalize_screen_sleep_minutes(minutes)
+        self._reset_screen_sleep_timer()
+
+    def apply_screen_drm_wake_reset(self, enabled: bool) -> None:
+        self._screen_drm_wake_reset = bool(enabled)
+
+    def _reset_screen_sleep_timer(self) -> None:
+        timer = getattr(self, "_screen_sleep_timer", None)
+        if timer is None:
+            return
+        minutes = getattr(self, "_screen_sleep_minutes", 0)
+        if minutes <= 0 or getattr(self, "_screen_sleeping", False):
+            timer.stop()
+            return
+        timer.start(minutes * 60 * 1000)
+
+    def _on_screen_sleep_timeout(self) -> None:
+        if self._screen_sleeping or not self.isVisible() or self.isMinimized() or self._launch_busy():
+            self._reset_screen_sleep_timer()
+            return
+        self.enter_screen_sleep()
+
+    def request_screen_sleep(self) -> None:
+        buttons = self._header_buttons()
+        self._header_keyboard_active = False
+        self._set_header_caption(buttons, None)
+        self._set_header_expanded(buttons, False)
+        QTimer.singleShot(150, self.enter_screen_sleep)
+
+    def enter_screen_sleep(self) -> None:
+        if self._screen_sleeping:
+            return
+        self._screen_sleeping = True
+        self._screen_sleep_timer.stop()
+        self._screen_sleep_overlay.setGeometry(self.rect())
+        self._screen_sleep_overlay.show()
+        self._screen_sleep_overlay.raise_()
+        self.suspend_visuals()
+        set_display_dpms(False, native_display=self.native_display)
+
+    def wake_screen_sleep(self) -> None:
+        if not self._screen_sleeping:
+            return
+        self._screen_sleeping = False
+        if self.native_display and self._screen_drm_wake_reset and self.restart_focus_path:
+            self.restart_interface(DRM_HOTPLUG_RESTART_STATUS)
+            return
+        set_display_dpms(True, native_display=self.native_display)
+        self._screen_sleep_overlay.hide()
+        self.resume_visuals()
+        self._reset_screen_sleep_timer()
 
     def logout_to_lightdm(self) -> None:
         if self.native_display:

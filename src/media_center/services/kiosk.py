@@ -54,13 +54,21 @@ _LABWC_RC_XML = """<?xml version="1.0"?>
 """
 
 
-def _labwc_rc_xml(scale: float = 1.0) -> str:
+def _labwc_rc_xml(scale: float = 1.0, *, overlay_controls: bool = True) -> str:
     size = max(8, round(10 * max(0.75, min(2.0, scale))))
     fonts = "".join(
         f'    <font place="{place}" name="DejaVu Sans" size="{size}" />\n'
         for place in ("ActiveWindow", "InactiveWindow", "MenuItem", "MenuHeader", "OnScreenDisplay")
     )
-    return _LABWC_RC_XML.replace("  </theme>\n", fonts + "  </theme>\n")
+    xml = _LABWC_RC_XML.replace("  </theme>\n", fonts + "  </theme>\n")
+    if overlay_controls:
+        menu_bind = (
+            '    <keybind key="C-A-m">\n'
+            '      <action name="Execute" command="sh -c \'pkill -USR1 -f &quot;media_center\\.ui\\.kiosk_bar&quot; || true\'" />\n'
+            '    </keybind>\n'
+        )
+        xml = xml.replace("  </keyboard>\n", menu_bind + "  </keyboard>\n")
+    return xml
 
 
 def is_valid_http_url(value: object) -> bool:
@@ -133,9 +141,10 @@ def _write_labwc_session(
     title: str,
     accent: str,
     scale: float | None = None,
+    overlay_controls: bool = True,
 ) -> Path:
     rc_path = labwc_dir / "rc.xml"
-    rc_path.write_text(_labwc_rc_xml(scale or 1.0), encoding="utf-8")
+    rc_path.write_text(_labwc_rc_xml(scale or 1.0, overlay_controls=overlay_controls), encoding="utf-8")
 
     src_root = str(Path(__file__).resolve().parents[2])
     bar_cmd = [
@@ -150,6 +159,7 @@ def _write_labwc_session(
         "--accent",
         accent or "#88a9ff",
         *(["--scale", f"{scale:g}"] if scale else []),
+        *([] if overlay_controls else ["--no-menu"]),
         "--exit-cmd",
         f"{labwc_bin} --exit",
     ]
@@ -190,6 +200,7 @@ def wpe_kiosk_launch(
     base_env: Mapping[str, str] | None = None,
     create_dirs: bool = True,
     scale: float | None = None,
+    overlay_controls: bool = True,
 ) -> tuple[list[str], dict[str, str]]:
     """Build the WPE/Cog launch command under labwc (with Whale's Wayland bar and SQLite cookies)."""
     if not is_valid_http_url(url):
@@ -235,6 +246,7 @@ def wpe_kiosk_launch(
                 title=title,
                 accent=accent,
                 scale=scale,
+                overlay_controls=overlay_controls,
             )
         else:
             session_script = labwc_dir / "session.sh"

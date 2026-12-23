@@ -4,9 +4,9 @@ Propuesta de la auditoría 0.0.11.2 REV2. Los números futuros son orientativos.
 
 ## P0 · 0.0.11.3
 
-1. **Supervisor y mando.** En aislamiento se verificaron salida inesperada, watchdog de 30 s, recuperación X11, liberación del bloqueo tras SIGKILL y reinicios por idioma, acento y tiles. Quedan tty3/autologin real, recuperación con LightDM activo y comprobación física de DRM y permisos. En hardware, ejecutar 20 ciclos con Moonlight y 20 con XFCE, probar reconexión Bluetooth y botones mantenidos, coexistencia con VNC y medir escaneo con Xbox accesible.
+1. **Supervisor y mando.** En aislamiento se verificaron salida inesperada, watchdog de 30 s, recuperación X11, liberación del bloqueo tras SIGKILL y reinicios por idioma, acento y tiles. En hardware ya están verificados el arranque real en `tty3`/autologin (`whale-login.sh` → `supervisor` → `eglfs`) y la recuperación automática real a LightDM (`Xorg :0` en `vt7`). Quedan en hardware ejecutar 20 ciclos con Moonlight y 20 con XFCE, probar reconexión Bluetooth y botones mantenidos, coexistencia con VNC y medir escaneo con Xbox accesible.
 2. **Integridad de tiles.** Validados el esquema, los catálogos corruptos, el orden y la selección por ID, los comandos inválidos y los conflictos entre dos procesos en VNC. Quedan la concurrencia VNC/EGLFS y la recuperación del mando físico.
-3. **Silent Handoff.** Reutilizar el fundido de Qt para presentar negro en 150–200 ms antes de cerrar Whale y ceder DRM al supervisor. Cubrir Cage, Xorg, retorno a EGLFS y reinicio por ajustes. Conservar los registros y el protocolo de disponibilidad y latidos. Evaluar la limpieza de la TTY y la restauración del cursor, incluida la recuperación tras una terminación abrupta.
+3. **Silent Handoff.** Fundido negro implementado y validado en VNC (`15/15` en `classic`, `widget` y `quick`) y traspaso limpio con XFCE en `tty3` en TV. Falta completar la validación formal con el resto de destinos y la recuperación tras una terminación abrupta.
 
 **Aceptación en TV.** Durante el traspaso normal no deben verse el prompt ni los diagnósticos. Medir el tiempo de transición y comprobar que el mando vuelve a responder y que finalizan los procesos de la sesión anterior. Registrar parpadeos de DRM/KMS, fbcon y límites de HDMI o firmware. Mantener el supervisor y la arquitectura existentes.
 
@@ -14,8 +14,8 @@ Propuesta de la auditoría 0.0.11.2 REV2. Los números futuros son orientativos.
 
 | Objetivo | Alcance |
 |---|---|
-| 0.0.12 · WPE/Cog | Módulo independiente de auditoría. Evaluar Cage, tiles URL, VA-API y codecs, 4K60, entrada, cookies, retorno y consumo propio de WPE/Cog. Firefox sale del proyecto y no se realizarán pruebas ni comparativas de rendimiento sobre él. |
-| 0.0.13 · Rendimiento | Páginas secundarias bajo demanda, consultas y temporizadores, marquee, composición y suspensión QML. Prototipar QQuickWindow, evaluar ListView y cachés. Verificar iGPU y medir partículas antes de evaluar Scene Graph o shaders. Conservar los tres modos. |
+| 0.0.12 · WPE/Cog | Migrado de Cage a `labwc` + `kiosk_bar` + `cog` con cookies SQLite persistentes y escalado responsive (1080p–4K en VNC `:2`). Falta validación física en TV 4K60, VA-API/codecs, entrada y consumo propio. Firefox sale del proyecto y no se realizarán pruebas ni comparativas de rendimiento sobre él. |
+| 0.0.13 · Rendimiento | «Acerca de» bajo demanda y suspensión de la cinta QML ya hechos (`v0.0.13`), junto con el bloque `v0.0.13.1` (cursor oculto, Reiniciar/Apagar en `⚙`, recuperación HDMI 2.0 en `drm_hotplug.py` y portales D-Bus en `labwc`). Quedan la medición de `x` en EGLFS/iGPU y, si se justifica, prototipar `QQuickWindow`, evaluar `ListView`/cachés y medir partículas en iGPU. |
 | 0.0.14 · Modularización y escalado | Separar páginas, foco y acciones de MainWindow, encapsular X11/XTest y revisar limpieza. Validar fuentes, iconos, márgenes y navegación en 720p, 1080p, 1440p y 2160p. |
 | 0.0.15 · Consolidación | Instalación Debian 13, actualización con preferencias, rollback y regresión prolongada. |
 | 0.1.0 | Primera versión estable propuesta. |
