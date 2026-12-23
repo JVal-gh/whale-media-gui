@@ -16,7 +16,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
+from .drm_hotplug import DrmHotplugMonitor, reset_drm_outputs
 from .handoff import (
     ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
     PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
@@ -29,7 +31,9 @@ from .xfce_session import XfceSession
 
 LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
+HOTPLUG_STOP_TIMEOUT = 2
 HEARTBEAT_TIMEOUT = 30
+DRM_HOTPLUG_RESTART_STATUS = 45
 PHYSICAL_LOCK_PATH = Path("/run/lock/whale-eglfs.lock")
 SUPERVISOR_LOG_MAX_BYTES = 2 * 1024 * 1024
 LIGHTDM_START_TIMEOUT = 20
@@ -216,7 +220,29 @@ def stop_child(child, label):
         child.wait()
 
 
-def supervise(command: list[str], label: str, *, env=None, handoff_status=None, startup_timeout=None) -> int:
+def request_hotplug_restart(child, label):
+    if child.poll() is not None:
+        return
+    sigusr1 = getattr(signal, "SIGUSR1", None)
+    if sigusr1 is not None:
+        try:
+            child.send_signal(sigusr1)
+            child.wait(timeout=HOTPLUG_STOP_TIMEOUT)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    stop_child(child, label)
+
+
+def supervise(
+    command: list[str],
+    label: str,
+    *,
+    env=None,
+    handoff_status=None,
+    startup_timeout=None,
+    hotplug_monitor=None,
+) -> int:
     LOG.info("Starting %s", label)
     try:
         child, ready_fd = spawn_child(command, env, startup_timeout is not None)
@@ -231,6 +257,7 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
 
     watched = (signal.SIGINT, signal.SIGTERM)
     previous = {signum: signal.signal(signum, request_shutdown) for signum in watched}
+    monitor_fd = hotplug_monitor.fileno() if hotplug_monitor is not None else None
     try:
         if ready_fd is not None:
             readable, _, _ = select.select([ready_fd], [], [], startup_timeout)
@@ -241,15 +268,32 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
                 stop_child(child, label)
                 raise StartupFailed(f"Process exited before showing a window (status {child.returncode})")
             LOG.info("%s displayed its window", label)
+            watch_fds = [ready_fd] + ([monitor_fd] if monitor_fd is not None else [])
+            deadline = time.monotonic() + HEARTBEAT_TIMEOUT
             while True:
-                readable, _, _ = select.select([ready_fd], [], [], HEARTBEAT_TIMEOUT)
+                remaining = max(0.0, deadline - time.monotonic())
+                readable, _, _ = select.select(watch_fds, [], [], remaining)
                 if not readable:
                     LOG.error("%s stopped responding", label)
                     stop_child(child, label)
                     return 124
-                if not os.read(ready_fd, 4096):
-                    # Older clients close the pipe after reporting readiness.
-                    break
+                if monitor_fd is not None and monitor_fd in readable:
+                    if hotplug_monitor.handle_event():
+                        LOG.info("%s detected HDMI hotplug reconnect; restarting display output", label)
+                        request_hotplug_restart(child, label)
+                        return DRM_HOTPLUG_RESTART_STATUS
+                if ready_fd in readable:
+                    if not os.read(ready_fd, 4096):
+                        # Older clients close the pipe after reporting readiness.
+                        break
+                    deadline = time.monotonic() + HEARTBEAT_TIMEOUT
+        elif monitor_fd is not None:
+            while child.poll() is None:
+                readable, _, _ = select.select([monitor_fd], [], [], 0.5)
+                if monitor_fd in readable and hotplug_monitor.handle_event():
+                    LOG.info("%s detected HDMI hotplug reconnect; restarting display output", label)
+                    request_hotplug_restart(child, label)
+                    return DRM_HOTPLUG_RESTART_STATUS
         result = child.wait()
     except ShutdownRequested as shutdown:
         for signum in watched:
@@ -279,7 +323,7 @@ def supervise(command: list[str], label: str, *, env=None, handoff_status=None, 
     return result
 
 
-def supervise_whale(command, label, *, env=None, **options) -> int:
+def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False, **options) -> int:
     child_env = dict(os.environ if env is None else env)
     child_env[SUPERVISED_ENV] = "1"
     child_env[CONTROLLER_POLICY_ENV] = controller_policy(child_env)
@@ -295,7 +339,15 @@ def supervise_whale(command, label, *, env=None, **options) -> int:
         while True:
             if _SILENT_CONSOLE_ACTIVE:
                 clear_native_console()
-            result = supervise(command, label, env=child_env, **options)
+            monitor_ctx = DrmHotplugMonitor() if watch_drm_hotplug else nullcontext()
+            with monitor_ctx as hotplug_monitor:
+                result = supervise(
+                    command, label, env=child_env, hotplug_monitor=hotplug_monitor, **options
+                )
+            if result == DRM_HOTPLUG_RESTART_STATUS:
+                LOG.info("Resetting DRM outputs before restarting %s", label)
+                reset_drm_outputs()
+                continue
             if result != RESTART_EXIT_STATUS:
                 return result
             LOG.info("Restarting %s after a settings change", label)
@@ -322,11 +374,15 @@ def restore_lightdm() -> int:
 
 def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery: X11Recovery | None = None) -> int:
     if recovery is None:
-        return supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status)
+        return supervise_whale(
+            command, "Whale on eglfs", env=env, handoff_status=handoff_status, watch_drm_hotplug=True
+        )
     for attempt in range(recovery.retries + 1):
         try:
-            result = supervise_whale(command, "Whale on eglfs", env=env, handoff_status=handoff_status,
-                               startup_timeout=recovery.timeout)
+            result = supervise_whale(
+                command, "Whale on eglfs", env=env, handoff_status=handoff_status,
+                startup_timeout=recovery.timeout, watch_drm_hotplug=True,
+            )
         except StartupFailed as error:
             LOG.warning("EGLFS startup attempt %s/%s failed: %s", attempt + 1, recovery.retries + 1, error)
             continue
@@ -436,6 +492,7 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
                         whale_command, f"Whale on {platform}", env=whale_env,
                         handoff_status=HANDOFF_EXIT_STATUS,
                         startup_timeout=recovery.timeout if recovery else 15,
+                        watch_drm_hotplug=(platform == "eglfs"),
                     )
                 except StartupFailed as error:
                     LOG.warning("Original mode could not display Whale: %s", error)

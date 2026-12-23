@@ -3,11 +3,12 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 import os
+import signal
 import sys
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFont, QFontDatabase
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSocketNotifier, QTimer
 
 from .config import load_config
 from .handoff import (
@@ -71,8 +72,47 @@ def create_window(config, renderer):
     else:
         window.show()
     QTimer.singleShot(0, window.restore_supervised_tile)
+    install_restart_signal(window)
     report_visible_window(window)
     return app, window
+
+
+def install_restart_signal(window):
+    sigusr1 = getattr(signal, "SIGUSR1", None)
+    if sigusr1 is None:
+        return
+    r_fd, w_fd = os.pipe()
+    for fd in (r_fd, w_fd):
+        os.set_inheritable(fd, False)
+        os.set_blocking(fd, False)
+
+    def _on_sigusr1(_signum, _frame):
+        try:
+            os.write(w_fd, b"1")
+        except OSError:
+            pass
+
+    previous = signal.signal(sigusr1, _on_sigusr1)
+    notifier = QSocketNotifier(r_fd, QSocketNotifier.Type.Read, window)
+
+    def _handle_restart():
+        try:
+            os.read(r_fd, 64)
+        except OSError:
+            pass
+        window.restart_interface()
+
+    def _cleanup():
+        notifier.setEnabled(False)
+        signal.signal(sigusr1, previous)
+        for fd in (r_fd, w_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    notifier.activated.connect(_handle_restart)
+    window.destroyed.connect(_cleanup)
 
 
 def report_visible_window(window):

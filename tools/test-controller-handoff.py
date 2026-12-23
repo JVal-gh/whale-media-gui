@@ -4,9 +4,11 @@ import errno
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -530,6 +532,134 @@ class SupervisorTests(unittest.TestCase):
             self.assertIn("--scale 2", session_sh)
             self.assertIn("--scale=2", session_sh)
             self.assertIn('<font place="MenuItem" name="DejaVu Sans" size="20" />', rc)
+
+    def test_drm_hotplug_uevent_parsing_and_transitions(self):
+        from media_center.drm_hotplug import (
+            DrmHotplugMonitor, is_drm_hotplug_event, parse_drm_uevent,
+        )
+
+        payload = b"change@/devices/pci0/drm/card0\x00ACTION=change\x00SUBSYSTEM=drm\x00HOTPLUG=1\x00"
+        fields = parse_drm_uevent(payload)
+        self.assertTrue(is_drm_hotplug_event(fields))
+        self.assertFalse(is_drm_hotplug_event(parse_drm_uevent(b"SUBSYSTEM=usb\x00HOTPLUG=1\x00")))
+        self.assertFalse(is_drm_hotplug_event(parse_drm_uevent(b"SUBSYSTEM=drm\x00HOTPLUG=0\x00")))
+
+        with tempfile.TemporaryDirectory() as directory:
+            status_file = Path(directory) / "card0-HDMI-A-1" / "status"
+            status_file.parent.mkdir(parents=True)
+            status_file.write_text("connected\n", encoding="utf-8")
+
+            monitor = DrmHotplugMonitor(sysfs_root=Path(directory), cooldown=10.0, open_socket=False)
+            # Still connected -> no reconnect trigger
+            self.assertFalse(monitor.check_statuses())
+            # TV powered off -> disconnected (no trigger yet)
+            status_file.write_text("disconnected\n", encoding="utf-8")
+            self.assertFalse(monitor.check_statuses())
+            # TV powered on -> disconnected -> connected triggers recovery
+            status_file.write_text("connected\n", encoding="utf-8")
+            self.assertTrue(monitor.check_statuses())
+            # Immediate bounce within cooldown is suppressed
+            status_file.write_text("disconnected\n", encoding="utf-8")
+            self.assertFalse(monitor.check_statuses())
+            status_file.write_text("connected\n", encoding="utf-8")
+            self.assertFalse(monitor.check_statuses())
+
+    def test_eglfs_hotplug_restarts_without_consuming_retries_or_lightdm(self):
+        if not hasattr(signal, "SIGUSR1"):
+            self.skipTest("SIGUSR1 not available on this platform")
+
+        with tempfile.TemporaryDirectory() as directory:
+            events_file = Path(directory) / "events.log"
+            child_script = Path(directory) / "fake_eglfs.py"
+            child_script.write_text(
+                "\n".join([
+                    "import json, os, signal, sys, time",
+                    "from pathlib import Path",
+                    f"events = Path({str(events_file)!r})",
+                    "focus_path = Path(os.environ['WHALE_RESTART_FOCUS_PATH'])",
+                    "ready_fd = int(os.environ['WHALE_STARTUP_READY_FD'])",
+                    "run_id = 2 if focus_path.exists() else 1",
+                    "with events.open('a', encoding='utf-8') as f:",
+                    "    f.write(f'start:{run_id}:' + (focus_path.read_text(encoding='utf-8').strip() if focus_path.exists() else 'none') + '\\n')",
+                    "os.write(ready_fd, b'1')",
+                    "if run_id == 2:",
+                    "    sys.exit(0)",
+                    "def on_usr1(_s, _f):",
+                    "    focus_path.write_text(json.dumps({'tile_id': 'jellyfin'}), encoding='utf-8')",
+                    "    with events.open('a', encoding='utf-8') as f:",
+                    "        f.write('usr1:saved\\n')",
+                    "    sys.exit(44)",
+                    "signal.signal(signal.SIGUSR1, on_usr1)",
+                    "for _ in range(50):",
+                    "    os.write(ready_fd, b'1')",
+                    "    time.sleep(0.1)",
+                    "sys.exit(2)",
+                ]),
+                encoding="utf-8",
+            )
+
+            call_count = 0
+            reset_calls = []
+
+            class FakeMonitor:
+                def __init__(self):
+                    nonlocal call_count
+                    call_count += 1
+                    self.run = call_count
+                    self.r_fd, self.w_fd = os.pipe()
+                    if self.run == 1:
+                        # Trigger a hotplug event shortly after startup
+                        threading.Timer(0.15, lambda: os.write(self.w_fd, b"1")).start()
+
+                def fileno(self):
+                    return self.r_fd
+
+                def handle_event(self):
+                    os.read(self.r_fd, 16)
+                    return self.run == 1
+
+                def close(self):
+                    for fd in (self.r_fd, self.w_fd):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_exc):
+                    self.close()
+
+            def fake_reset():
+                reset_calls.append("reset")
+                with events_file.open("a", encoding="utf-8") as f:
+                    f.write("drm_reset\n")
+                return True
+
+            recovery = supervisor.X11Recovery(
+                [sys.executable, "-c", "import sys; sys.exit(9)"],
+                retries=0,
+                timeout=5,
+                recover_lightdm=True,
+            )
+            with patch.object(supervisor, "DrmHotplugMonitor", FakeMonitor), \
+                 patch.object(supervisor, "reset_drm_outputs", fake_reset), \
+                 patch.object(supervisor, "restore_lightdm") as mock_lightdm:
+                status = supervisor.launch_eglfs(
+                    [sys.executable, str(child_script)],
+                    recovery=recovery,
+                )
+
+            self.assertEqual(status, 0)
+            self.assertEqual(reset_calls, ["reset"])
+            mock_lightdm.assert_not_called()
+            lines = events_file.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], "start:1:none")
+            self.assertEqual(lines[1], "usr1:saved")
+            self.assertEqual(lines[2], "drm_reset")
+            self.assertIn("start:2:", lines[3])
+            self.assertIn("jellyfin", lines[3])
 
 
 if __name__ == "__main__":
