@@ -19,9 +19,11 @@ from evdev import ecodes as ec
 
 from media_center import supervisor, xfce_session
 from media_center.handoff import (
-    CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, PHYSICAL_OUTPUT_BUSY_STATUS, REQUEST_PATH_ENV,
-    RESTART_EXIT_STATUS, RETURN_ERROR_ENV,
-    RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, SUPERVISED_ENV, controller_policy, take_controller_permission,
+    CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS,
+    PHYSICAL_OUTPUT_BUSY_STATUS, REQUEST_PATH_ENV,
+    RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV,
+    RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV, SUPERVISED_ENV,
+    X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy, take_controller_permission,
 )
 from media_center.input.controller import Controller, possible_xbox
 
@@ -660,6 +662,133 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(lines[2], "drm_reset")
             self.assertIn("start:2:", lines[3])
             self.assertIn("jellyfin", lines[3])
+
+    def test_supervise_whale_stops_restart_loop(self):
+        calls = 0
+
+        def fake_supervise(*_args, **_kwargs):
+            nonlocal calls
+            calls += 1
+            return DRM_HOTPLUG_RESTART_STATUS
+
+        with (patch.object(supervisor, "RESTART_LOOP_LIMIT", 2),
+              patch.object(supervisor, "RESTART_LOOP_WINDOW", 60.0),
+              patch.object(supervisor, "supervise", side_effect=fake_supervise),
+              patch.object(supervisor, "reset_drm_outputs") as mock_reset,
+              patch.object(supervisor.time, "monotonic", side_effect=[10.0, 11.0, 12.0])):
+            result = supervisor.supervise_whale(["unused"], "Whale test")
+
+        self.assertEqual(result, DRM_HOTPLUG_RESTART_STATUS)
+        self.assertEqual(calls, 3)
+        self.assertEqual(mock_reset.call_count, 2)
+
+    def test_supervise_whale_clears_stale_handoff_env_on_restart(self):
+        seen_envs = []
+        statuses = [RESTART_EXIT_STATUS, 0]
+
+        def fake_supervise(_command, _label, *, env, **_kwargs):
+            seen_envs.append(dict(env))
+            return statuses.pop(0)
+
+        initial_env = {
+            "PATH": "/usr/bin",
+            RETURN_ERROR_ENV: "xfce",
+            RETURN_TILE_ENV: "builtin-1",
+        }
+        with patch.object(supervisor, "supervise", side_effect=fake_supervise):
+            result = supervisor.supervise_whale(["unused"], "Whale test", env=initial_env)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(seen_envs[0].get(RETURN_ERROR_ENV), "xfce")
+        self.assertEqual(seen_envs[0].get(RETURN_TILE_ENV), "builtin-1")
+        self.assertNotIn(RETURN_ERROR_ENV, seen_envs[1])
+        self.assertNotIn(RETURN_TILE_ENV, seen_envs[1])
+
+    def test_supervise_logs_drm_hotplug_restart_as_info(self):
+        with self.assertLogs("whale-supervisor", level="INFO") as logs:
+            result = supervisor.supervise(
+                [sys.executable, "-c", f"import sys; sys.exit({DRM_HOTPLUG_RESTART_STATUS})"],
+                "Whale test",
+            )
+        self.assertEqual(result, DRM_HOTPLUG_RESTART_STATUS)
+        self.assertTrue(any("DRM output restart" in entry for entry in logs.output))
+        self.assertFalse(any("ERROR" in entry for entry in logs.output))
+
+    def test_supervise_keeps_monitoring_hotplug_after_ready_fd_closes(self):
+        r_fd, w_fd = os.pipe()
+        self.addCleanup(lambda: os.close(r_fd))
+        self.addCleanup(lambda: os.close(w_fd))
+
+        class FakeMonitor:
+            def fileno(self):
+                return r_fd
+
+            def handle_event(self):
+                os.read(r_fd, 16)
+                return True
+
+        script = (
+            "import os, time; "
+            "fd = int(os.environ['WHALE_STARTUP_READY_FD']); "
+            "os.write(fd, b'1'); os.close(fd); time.sleep(10)"
+        )
+        timer = threading.Timer(0.2, lambda: os.write(w_fd, b"1"))
+        timer.start()
+        self.addCleanup(timer.cancel)
+
+        result = supervisor.supervise(
+            [sys.executable, "-c", script],
+            "Whale test",
+            startup_timeout=5,
+            hotplug_monitor=FakeMonitor(),
+        )
+        self.assertEqual(result, DRM_HOTPLUG_RESTART_STATUS)
+
+    def test_native_keyboard_mode_does_not_mask_exception_on_restore(self):
+        side_effects = [
+            subprocess.CompletedProcess(supervisor.NATIVE_KEYBOARD_MODE, 0),
+            subprocess.TimeoutExpired(supervisor.NATIVE_KEYBOARD_MODE, supervisor.KEYBOARD_MODE_TIMEOUT),
+        ]
+        with patch.object(supervisor.subprocess, "run", side_effect=side_effects) as mock_run:
+            with self.assertRaises(supervisor.ShutdownRequested):
+                with supervisor.native_keyboard_mode():
+                    raise supervisor.ShutdownRequested(signal.SIGTERM)
+        self.assertEqual(mock_run.call_count, 2)
+        for call in mock_run.call_args_list:
+            self.assertEqual(call.kwargs.get("timeout"), supervisor.KEYBOARD_MODE_TIMEOUT)
+
+    def test_rotate_native_output_log_rotates_and_continues_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "supervisor.log"
+            with (patch.object(supervisor, "SUPERVISOR_LOG_MAX_BYTES", 32),
+                  supervisor.native_output_log(log_path)):
+                supervisor.LOG.info("first-entry-" + ("x" * 64))
+                self.assertTrue(supervisor.rotate_native_output_log())
+                supervisor.LOG.info("second-entry")
+                backup = log_path.with_suffix(".log.1")
+                self.assertTrue(backup.exists())
+                self.assertIn("first-entry-", backup.read_text(encoding="utf-8"))
+                self.assertIn("second-entry", log_path.read_text(encoding="utf-8"))
+
+    def test_moonlight_labwc_launch_strips_internal_whale_env(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_env = {
+                "PATH": "/usr/bin",
+                "DISPLAY": ":2",
+                SUPERVISED_ENV: "1",
+                RESTART_FOCUS_PATH_ENV: "/tmp/focus.json",
+                X11_RECOVERY_ENV: "1",
+                X11_FAILSAFE_ENV: "1",
+                RETURN_ERROR_ENV: "xfce",
+                RETURN_TILE_ENV: "builtin-1",
+            }
+            with patch.dict(os.environ, fake_env, clear=True):
+                _cmd, env = supervisor.moonlight_labwc_launch(Path(directory))
+            for key in (
+                "DISPLAY", SUPERVISED_ENV, RESTART_FOCUS_PATH_ENV,
+                X11_RECOVERY_ENV, X11_FAILSAFE_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
+            ):
+                self.assertNotIn(key, env)
 
 
 if __name__ == "__main__":

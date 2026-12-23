@@ -1,4 +1,4 @@
-"""Reap processes left by an ending XFCE or Cage session on Linux."""
+"""Reap processes left by an ending XFCE or labwc session on Linux."""
 
 from contextlib import contextmanager
 import ctypes

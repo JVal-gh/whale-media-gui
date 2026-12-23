@@ -21,7 +21,8 @@ import time
 
 from .drm_hotplug import DrmHotplugMonitor, reset_drm_outputs
 from .handoff import (
-    ACTIONS_ENV, CONTROLLER_POLICY_ENV, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS,
+    MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
     PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
     SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
@@ -34,10 +35,17 @@ LOG = logging.getLogger("whale-supervisor")
 STOP_TIMEOUT = 5
 HOTPLUG_STOP_TIMEOUT = 2
 HEARTBEAT_TIMEOUT = 30
-DRM_HOTPLUG_RESTART_STATUS = 45
+KEYBOARD_MODE_TIMEOUT = 5
+RESTART_LOOP_WINDOW = 30.0
+RESTART_LOOP_LIMIT = 5
 PHYSICAL_LOCK_PATH = Path("/run/lock/whale-eglfs.lock")
 SUPERVISOR_LOG_MAX_BYTES = 2 * 1024 * 1024
 LIGHTDM_START_TIMEOUT = 20
+_WHALE_INTERNAL_ENV = (
+    ACTIONS_ENV, CONTROLLER_POLICY_ENV, READY_FD_ENV, REQUEST_PATH_ENV,
+    RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
+    SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
+)
 NATIVE_KEYBOARD_MODE = ("/usr/bin/sudo", "-n", "/usr/bin/kbd_mode", "-f", "-u", "-C", "/dev/tty3")
 LIGHTDM_STATUS = ("/usr/bin/systemctl", "is-active", "--quiet", "lightdm.service")
 LIGHTDM_START = ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-ask-password", "start", "lightdm.service")
@@ -66,6 +74,7 @@ _MOONLIGHT_LABWC_RC_XML = """<?xml version="1.0"?>
 </labwc_config>
 """
 _CHILD_OUTPUT = None
+_NATIVE_LOG_STATE = None
 _SILENT_CONSOLE_ACTIVE = False
 
 
@@ -138,16 +147,72 @@ def supervisor_log_path() -> Path:
     return Path.home() / ".local" / "state" / "whale-media-gui" / "supervisor.log"
 
 
+def rotate_native_output_log() -> bool:
+    """Rotate the active native supervisor log if it exceeds the configured cap."""
+    global _CHILD_OUTPUT
+    state = _NATIVE_LOG_STATE
+    if state is None:
+        return False
+    target = state["target"]
+    try:
+        if not target.exists() or target.stat().st_size <= SUPERVISOR_LOG_MAX_BYTES:
+            return False
+    except OSError:
+        return False
+    old_handler = state["handler"]
+    old_stream = state["stream"]
+    root_logger = logging.getLogger()
+    new_stream = None
+    new_handler = None
+    try:
+        if old_handler is not None:
+            if old_handler in root_logger.handlers:
+                root_logger.handlers = [h for h in root_logger.handlers if h is not old_handler]
+            old_handler.close()
+        if old_stream is not None:
+            old_stream.close()
+        target.replace(target.with_suffix(".log.1"))
+        new_stream = open(target, "ab")
+        new_handler = logging.FileHandler(target, encoding="utf-8")
+        new_handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+        root_logger.handlers = [new_handler]
+        _CHILD_OUTPUT = new_stream
+        state["stream"] = new_stream
+        state["handler"] = new_handler
+        return True
+    except OSError:
+        if new_handler is not None:
+            new_handler.close()
+        if new_stream is not None:
+            new_stream.close()
+        try:
+            fallback_stream = open(target, "ab")
+            fallback_handler = logging.FileHandler(target, encoding="utf-8")
+            fallback_handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+            root_logger.handlers = [fallback_handler]
+            _CHILD_OUTPUT = fallback_stream
+            state["stream"] = fallback_stream
+            state["handler"] = fallback_handler
+        except OSError:
+            fallback_stream = open(os.devnull, "ab")
+            root_logger.handlers = [logging.NullHandler()]
+            _CHILD_OUTPUT = fallback_stream
+            state["stream"] = fallback_stream
+            state["handler"] = None
+        return False
+
+
 @contextmanager
 def native_output_log(log_path: Path | None = None):
     """Redirect supervisor logs and child stdout/stderr away from tty3."""
-    global _CHILD_OUTPUT
+    global _CHILD_OUTPUT, _NATIVE_LOG_STATE
     target = supervisor_log_path() if log_path is None else Path(log_path)
     stream = None
     file_handler = None
     root_logger = logging.getLogger()
     previous_handlers = list(root_logger.handlers)
     previous_output = _CHILD_OUTPUT
+    previous_state = _NATIVE_LOG_STATE
     try:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -161,27 +226,36 @@ def native_output_log(log_path: Path | None = None):
             file_handler = logging.FileHandler(target, encoding="utf-8")
             file_handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
             root_logger.handlers = [file_handler]
+            _NATIVE_LOG_STATE = {"target": target, "stream": stream, "handler": file_handler}
         else:
             root_logger.handlers = [logging.NullHandler()]
+            _NATIVE_LOG_STATE = None
         yield target
     finally:
+        active_state = _NATIVE_LOG_STATE
+        current_handler = active_state["handler"] if active_state is not None else file_handler
+        current_stream = active_state["stream"] if active_state is not None else stream
         _CHILD_OUTPUT = previous_output
+        _NATIVE_LOG_STATE = previous_state
         root_logger.handlers = previous_handlers
-        if file_handler is not None:
-            file_handler.close()
-        if stream is not None:
-            stream.close()
+        if current_handler is not None:
+            current_handler.close()
+        if current_stream is not None:
+            current_stream.close()
 
 
 @contextmanager
 def native_keyboard_mode():
     stdio = {"stdout": _CHILD_OUTPUT, "stderr": _CHILD_OUTPUT} if _CHILD_OUTPUT is not None else {}
-    subprocess.run(NATIVE_KEYBOARD_MODE, check=True, **stdio)
+    subprocess.run(NATIVE_KEYBOARD_MODE, check=True, timeout=KEYBOARD_MODE_TIMEOUT, **stdio)
     try:
         yield
     finally:
         stdio = {"stdout": _CHILD_OUTPUT, "stderr": _CHILD_OUTPUT} if _CHILD_OUTPUT is not None else {}
-        subprocess.run(NATIVE_KEYBOARD_MODE, check=True, **stdio)
+        try:
+            subprocess.run(NATIVE_KEYBOARD_MODE, check=True, timeout=KEYBOARD_MODE_TIMEOUT, **stdio)
+        except (OSError, subprocess.SubprocessError) as error:
+            LOG.warning("Unable to restore the tty3 keyboard mode: %s", error)
 
 
 @dataclass(frozen=True)
@@ -288,7 +362,7 @@ def supervise(
                         # Older clients close the pipe after reporting readiness.
                         break
                     deadline = time.monotonic() + HEARTBEAT_TIMEOUT
-        elif monitor_fd is not None:
+        if monitor_fd is not None and child.poll() is None:
             while child.poll() is None:
                 readable, _, _ = select.select([monitor_fd], [], [], 0.5)
                 if monitor_fd in readable and hotplug_monitor.handle_event():
@@ -317,6 +391,9 @@ def supervise(
     if result == handoff_status or result == RESTART_EXIT_STATUS:
         LOG.info("%s requested a session handoff", label)
         return result
+    if result == DRM_HOTPLUG_RESTART_STATUS:
+        LOG.info("%s requested a DRM output restart", label)
+        return result
     if result < 0:
         LOG.error("%s was terminated by signal %s", label, -result)
         return 128 - result
@@ -337,7 +414,9 @@ def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False
     with focus_directory as directory:
         if directory is not None:
             child_env[RESTART_FOCUS_PATH_ENV] = str(Path(directory) / "focus.json")
+        restart_timestamps: list[float] = []
         while True:
+            rotate_native_output_log()
             if _SILENT_CONSOLE_ACTIVE:
                 clear_native_console()
             monitor_ctx = DrmHotplugMonitor() if watch_drm_hotplug else nullcontext()
@@ -345,12 +424,23 @@ def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False
                 result = supervise(
                     command, label, env=child_env, hotplug_monitor=hotplug_monitor, **options
                 )
+            if result not in (DRM_HOTPLUG_RESTART_STATUS, RESTART_EXIT_STATUS):
+                return result
+            now = time.monotonic()
+            restart_timestamps = [t for t in restart_timestamps if now - t <= RESTART_LOOP_WINDOW]
+            restart_timestamps.append(now)
+            if len(restart_timestamps) > RESTART_LOOP_LIMIT:
+                LOG.error(
+                    "%s exceeded %s internal restarts within %.0fs; stopping restart loop",
+                    label, RESTART_LOOP_LIMIT, RESTART_LOOP_WINDOW,
+                )
+                return result
+            child_env.pop(RETURN_ERROR_ENV, None)
+            child_env.pop(RETURN_TILE_ENV, None)
             if result == DRM_HOTPLUG_RESTART_STATUS:
                 LOG.info("Resetting DRM outputs before restarting %s", label)
                 reset_drm_outputs()
                 continue
-            if result != RESTART_EXIT_STATUS:
-                return result
             LOG.info("Restarting %s after a settings change", label)
 
 
@@ -444,8 +534,7 @@ def moonlight_labwc_launch(config_dir: Path) -> tuple[list[str], dict[str, str]]
     labwc_command = [labwc_bin, "-C", str(config_dir), "-s", str(session_script)]
     labwc_env = os.environ.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WLR_BACKENDS", "QT_QPA_PLATFORM",
-                "QT_QPA_EGLFS_INTEGRATION", ACTIONS_ENV, CONTROLLER_POLICY_ENV,
-                REQUEST_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV):
+                "QT_QPA_EGLFS_INTEGRATION", *_WHALE_INTERNAL_ENV):
         labwc_env.pop(key, None)
     labwc_env.setdefault("LIBSEAT_BACKEND", "logind")
     return labwc_command, labwc_env
@@ -569,6 +658,7 @@ def run_session_handoffs(whale_command: list[str], platform: str, actions, recov
             if _SILENT_CONSOLE_ACTIVE:
                 clear_native_console()
             result = run_action(actions, action, url=url, title=title, accent=accent)
+            rotate_native_output_log()
             if _SILENT_CONSOLE_ACTIVE:
                 clear_native_console()
             if action == "failsafe" and result == RETURN_FROM_FAILSAFE_STATUS:

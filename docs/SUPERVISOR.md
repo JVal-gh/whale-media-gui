@@ -92,6 +92,8 @@ During a supervised handoff or interface restart, a visible Whale window fades t
 
 Accent, language and catalog changes close the current Whale window through its normal shutdown path. The launcher waits for it to exit before opening Whale again. In supervised recovery mode the new process starts with a fresh readiness handshake and heartbeat.
 
+A display-wake DRM reset or HDMI hotplug reconnect exits with `DRM_HOTPLUG_RESTART_STATUS` (`45`), which resets DRM outputs before restarting Whale without counting as an unexpected crash. Internal restarts (`44` and `45`) clear stale handoff variables (`WHALE_SESSION_FAILED`, `WHALE_RETURN_TILE_ID`) and are capped at 5 restarts within 30 seconds to stop reboot loops. In native `tty3` mode, supervisor logs and child output are redirected to `~/.local/state/whale-media-gui/supervisor.log` and automatically rotated to `supervisor.log.1` at 2 MiB between restarts and handoffs.
+
 For `labwc` (Moonlight / web-kiosk) and dedicated XFCE sessions, the supervisor also adopts and reaps descendants left behind by the session leader. It gives them time to exit on SIGTERM, then uses SIGKILL if needed. If cleanup cannot be confirmed, it ends the supervised run to avoid starting Whale over a session that may still hold the seat. Processes independently launched by a service manager are outside this process tree.
 
 ## Exclusive ownership of the physical output
@@ -107,5 +109,3 @@ Controller discovery skips devices that sysfs identifies as outside the supporte
 On the NUC, 300 scans of 17 event nodes after warmup took 39.942 ms median, 52.052 ms at p95 and 64.259 ms maximum before filtering. The same test took 1.401 ms, 1.686 ms and 1.861 ms after filtering. The probe never attempted a kernel grab and found no accessible Xbox candidate. The p95 is below the 5 ms target for this case. Measure again with an Xbox connected before considering udev notifications or a worker thread.
 
 Whale closes its evdev descriptor before leaving. XFCE uses its own controller bridge and Moonlight handles the gamepad during playback. When Whale returns, it ignores controls held through the transition and retries if the device is unavailable. A missing or invalid handoff request reopens Whale once with a notice.
-
-Whale cierra su descriptor evdev antes de salir. XFCE usa su propio puente de entrada y Moonlight gestiona el mando durante el juego. Al volver, Whale ignora los controles que siguen pulsados y reintenta la captura si el dispositivo está ocupado o desconectado. Si falta la solicitud de transición o es inválida, Whale vuelve a abrirse una vez con un aviso.

@@ -1,5 +1,19 @@
 # Changelog / Historial
 
+## v0.0.13.3
+
+### English
+
+- Harden `supervisor.py` QoS and stability: share `DRM_HOTPLUG_RESTART_STATUS` from `handoff.py`, cap internal restarts (`44`/`45`) at 5 within 30 s to stop reboot loops, clear stale `WHALE_SESSION_FAILED`/`WHALE_RETURN_TILE_ID` on internal restarts, rotate `supervisor.log` (`2 MiB`) automatically between restarts and handoffs, add a 5 s timeout and non-masking error handling in `native_keyboard_mode()`, keep monitoring DRM hotplug after early `ready_fd` EOF, log status `45` at `INFO` level, and strip all internal Whale env vars (`_WHALE_INTERNAL_ENV`) when launching Moonlight.
+- Close the netlink socket in `drm_hotplug.py` if `setblocking()` or `bind()` fails, update the `session_processes.py` docstring from `Cage` to `labwc`, and document DRM restarts and log rotation in `docs/SUPERVISOR.md`.
+- Verified with 7 new regression tests in `tools/test-controller-handoff.py` (**38/38 OK** on the NUC).
+
+### Español
+
+- Refuerza la calidad de servicio (QoS) y estabilidad en `supervisor.py`: comparte `DRM_HOTPLUG_RESTART_STATUS` desde `handoff.py`, limita los reinicios internos (`44`/`45`) a 5 en 30 s para cortar bucles, limpia `WHALE_SESSION_FAILED`/`WHALE_RETURN_TILE_ID` obsoletos en reinicios internos, rota automáticamente `supervisor.log` (`2 MiB`) entre reinicios y handoffs, añade timeout de 5 s y manejo sin enmascarar excepciones en `native_keyboard_mode()`, mantiene la monitorización DRM hotplug tras el cierre temprano de `ready_fd`, registra la salida `45` como `INFO` y limpia todas las variables internas de Whale (`_WHALE_INTERNAL_ENV`) al lanzar Moonlight.
+- Cierra explícitamente el socket netlink en `drm_hotplug.py` si falla `setblocking()` o `bind()`, actualiza el docstring de `session_processes.py` de `Cage` a `labwc` y documenta los reinicios DRM y la rotación de log en `docs/SUPERVISOR.md`.
+- Validado con 7 nuevas pruebas de regresión en `tools/test-controller-handoff.py` (**38/38 OK** en el NUC).
+
 ## v0.0.13.2
 
 ### English

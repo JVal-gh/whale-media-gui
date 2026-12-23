@@ -121,6 +121,7 @@ class DrmHotplugMonitor:
         self._statuses = read_connector_statuses(self.sysfs_root)
         self._sock: socket.socket | None = None
         if open_socket and hasattr(socket, "AF_NETLINK"):
+            sock = None
             try:
                 flags = socket.SOCK_RAW | getattr(socket, "SOCK_NONBLOCK", 0) | getattr(socket, "SOCK_CLOEXEC", 0)
                 sock = socket.socket(socket.AF_NETLINK, flags, NETLINK_KOBJECT_UEVENT)
@@ -128,6 +129,8 @@ class DrmHotplugMonitor:
                 sock.bind((0, 1))
                 self._sock = sock
             except OSError as error:
+                if sock is not None:
+                    sock.close()
                 LOG.warning("DRM hotplug monitor unavailable: %s", error)
 
     def fileno(self) -> int | None:
