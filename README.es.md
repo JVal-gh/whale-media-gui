@@ -8,7 +8,7 @@ La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs
 
 La [versión 0.0.13](CHANGELOG.md#v0013) integra `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), corrige el último fotograma negro en los traspasos supervisados, congela la cinta QML durante la suspensión y carga la página «Acerca de» bajo demanda.
 
-La [versión 0.0.13.3](CHANGELOG.md#v00133) refuerza la calidad de servicio (QoS) en `supervisor.py` (límite de bucles de reinicio internos, limpieza de entorno obsoleto de handoff, rotación de `supervisor.log`, timeout seguro en `kbd_mode`, monitorización DRM tras cierre temprano de `ready_fd`, log `INFO` para salida `45` y limpieza centralizada en Moonlight), cierra el socket netlink ante error en `drm_hotplug.py` y se apoya en las funciones de `0.0.13.2` (menú flotante/OSK en kiosco, suspensión de pantalla y recuperación HDMI 2.0).
+La [versión 0.0.13.3a](CHANGELOG.md#v00133a) añade el proxy LAN HTTPS opcional para Portainer (`opt/portainer-lan-proxy/`) con CA local e integración en Cockpit, corrige la detección del mando Xbox, la lectura de batería y el cierre con botón `B` en el menú flotante de escritorio (`Ctrl+Alt+M`), y se apoya en el refuerzo de QoS de `0.0.13.3`.
 
 La rama `refactor/stability` añade el bloqueo exclusivo de la salida física EGLFS, la recuperación tras el arranque, la limpieza de procesos descendientes de XFCE y `labwc` y una política de captura del mando por sesión. El escaneo usa sysfs para descartar otros dispositivos. En el NUC, sin un mando Xbox accesible, el percentil 95 bajó de 52,052 ms a 1,686 ms. Consulta la [guía del supervisor](docs/SUPERVISOR.md) para ver las condiciones de la prueba y la [guía de inicio nativo](docs/NATIVE_LOGIN.md) para configurar y recuperar el arranque.
 
@@ -70,6 +70,17 @@ python3 tools/ssd-configurator.py
 Para una instalación existente, actualiza el monitor con `sudo bash ops/ssd-monitor/update.sh` e instala el asistente con `sudo install -o root -g root -m 755 ops/ssd-monitor/configure.py /usr/local/libexec/media-ssd-configure`.
 El asistente actualiza la entrada correspondiente de fstab y reinicia el monitor. Desmonta el volumen anterior antes de cambiarlo. Se conservan copias de fstab.
 El instalador original utiliza un UUID NTFS y una ruta específicos. Revisa esos valores y UID/GID 1000 antes de instalarlo en otro equipo. Exportar JSON por sí solo no modifica el sistema.
+
+## Proxy LAN opcional para Portainer
+
+Si usas Portainer en local (`:9443`), su certificado autofirmado (`SAN: localhost, 0.0.0.0`) provoca errores TLS al abrirlo por IP LAN en el kiosco WPE/Cog o desde otros equipos. El instalador opcional en [opt/portainer-lan-proxy/](opt/portainer-lan-proxy/README.md) configura un proxy HTTPS `nginx` como servicio `systemd` de usuario con una CA local confiable para el sistema:
+
+```bash
+bash opt/portainer-lan-proxy/install.sh --dry-run
+bash opt/portainer-lan-proxy/install.sh
+```
+
+No se ejecuta con `install.sh` y puede revertirse con `bash opt/portainer-lan-proxy/install.sh --uninstall`.
 
 ## Versiones y licencia
 

@@ -3,7 +3,7 @@
 import os
 import sys
 
-from PySide6.QtCore import QProcess
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
@@ -12,6 +12,8 @@ from .i18n import InterfaceLanguage
 from .input.controller import Controller
 from .input.desktop import DesktopInput
 from .input.desktop_hotkey import DesktopHotkey
+from .services.identity import xbox_battery
+from .services.query import AsyncQuery
 from .ui.return_hint import DesktopReturnHint
 from .ui.shortcut_menu import ExternalTextSender, ShortcutMenu
 
@@ -33,7 +35,25 @@ def main(logout_command: str, mode: str) -> int:
     hint = DesktopReturnHint(screen, round(scale, 2), language.language)
     hotkey = DesktopHotkey(app)
     controller = Controller(app, capture_allowed=take_controller_permission(os.environ))
+    controller_connected = False
+    controller_battery: int | None = None
+    battery_query = AsyncQuery(app)
+    battery_timer = QTimer(app)
+    battery_timer.setInterval(60000)
     logout = QProcess(app)
+
+    def set_battery(level):
+        nonlocal controller_battery
+        if controller_connected:
+            controller_battery = level
+            menu.battery.set_level(controller_battery)
+
+    def poll_battery():
+        if controller_connected:
+            battery_query.request(xbox_battery)
+
+    battery_query.finished.connect(set_battery)
+    battery_timer.timeout.connect(poll_battery)
 
     def show_menu():
         if logout.state() != QProcess.ProcessState.NotRunning:
@@ -46,6 +66,9 @@ def main(logout_command: str, mode: str) -> int:
         controller.direction = (0, 0)
         hint.hide()
         menu.title.setText("Media Center")
+        menu.battery.set_level(controller_battery if controller_connected else None)
+        if controller_connected:
+            battery_query.request(xbox_battery)
         menu.show_menu(screen)
 
     def close_menu():
@@ -82,7 +105,23 @@ def main(logout_command: str, mode: str) -> int:
     if mode == "native":
         controller.move.connect(menu.move_focus)
         controller.activate.connect(menu.activate_focused)
-        controller.back.connect(menu.cancel)
+        controller.back.connect(menu.close_panel)
+
+        def controller_connected_cb(_name):
+            nonlocal controller_connected, controller_battery
+            controller_connected = True
+            controller_battery = None
+            hint.gamepad_available = True
+            hint.set_input(True)
+            battery_query.request(xbox_battery, replace=True)
+
+        def controller_unavailable_cb(_message):
+            nonlocal controller_connected, controller_battery
+            controller_connected = False
+            controller_battery = None
+            hint.gamepad_available = False
+            menu.battery.set_level(None)
+
         def controller_activity():
             hint.set_input(True)
             if hotkey.display:
@@ -92,11 +131,14 @@ def main(logout_command: str, mode: str) -> int:
             controller_activity()
             show_menu()
 
+        controller.connected.connect(controller_connected_cb)
+        controller.unavailable.connect(controller_unavailable_cb)
         controller.desktop_activity.connect(controller_activity)
         controller.shortcut_requested.connect(controller_shortcut)
         controller.keyboard_delete.connect(lambda: menu.keyboard.press_key("Borrar"))
         controller.keyboard_accept.connect(lambda: menu.keyboard.press_key("Aceptar"))
         hint.gamepad_available = controller.enter_desktop() and controller.evdev is not None
+        battery_timer.start()
 
     # Keep keyboard use independent of controller availability.
     desktop = controller.desktop
@@ -116,6 +158,7 @@ def main(logout_command: str, mode: str) -> int:
     try:
         return app.exec()
     finally:
+        battery_timer.stop()
         hotkey.stop()
         if desktop is not None and desktop is not controller.desktop:
             desktop.close()

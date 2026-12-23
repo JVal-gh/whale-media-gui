@@ -8,7 +8,7 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
-[Version 0.0.13.3](CHANGELOG.md#v00133) hardens `supervisor.py` QoS (internal restart loop guard, stale handoff env cleanup, `supervisor.log` rotation, non-masking `kbd_mode` timeout, DRM hotplug monitoring after early `ready_fd` EOF, `INFO` logging for status `45`, and centralized Moonlight env cleanup), closes netlink sockets on bind failure in `drm_hotplug.py`, and builds on the `0.0.13.2` kiosk overlay, display sleep and HDMI 2.0 recovery features.
+[Version 0.0.13.3a](CHANGELOG.md#v00133a) adds the optional HTTPS LAN proxy for Portainer (`opt/portainer-lan-proxy/`) with local CA and Cockpit integration, fixes Xbox controller detection, battery display and `B`-button close in the floating desktop menu (`Ctrl+Alt+M`), and builds on `0.0.13.3` QoS hardening.
 
 The current `refactor/stability` branch adds exclusive ownership of the physical EGLFS output, recovery after startup, cleanup of XFCE and `labwc` descendants, and controller capture policies for each session. Controller discovery skips unrelated devices through sysfs. In the NUC test without an accessible Xbox controller, the 95th-percentile scan time fell from 52.052 ms to 1.686 ms. See the [supervisor guide](docs/SUPERVISOR.md) for the test conditions and [native login guide](docs/NATIVE_LOGIN.md) for setup and recovery.
 
@@ -72,6 +72,17 @@ python3 tools/ssd-configurator.py
 For an existing installation, update the monitor with `sudo bash ops/ssd-monitor/update.sh` and install the helper with `sudo install -o root -g root -m 755 ops/ssd-monitor/configure.py /usr/local/libexec/media-ssd-configure`.
 The helper updates the matching fstab entry and restarts the monitor. Unmount the previous volume before changing it. Backups of fstab are retained.
 The original installer targets a specific NTFS UUID and mount point. Review these settings and UID/GID 1000 before installing on another machine. Exporting JSON alone does not change the system.
+
+## Optional LAN proxy for Portainer
+
+If you run Portainer locally (`:9443`), its self-signed certificate (`SAN: localhost, 0.0.0.0`) causes TLS errors when opened over the LAN IP in the WPE/Cog kiosk or from other devices. The optional installer in [opt/portainer-lan-proxy/](opt/portainer-lan-proxy/README.md) configures an `nginx` HTTPS reverse proxy as a user `systemd` service backed by a system-trusted local CA:
+
+```bash
+bash opt/portainer-lan-proxy/install.sh --dry-run
+bash opt/portainer-lan-proxy/install.sh
+```
+
+It is not invoked by `install.sh` and can be reverted with `bash opt/portainer-lan-proxy/install.sh --uninstall`.
 
 ## Releases and license
 

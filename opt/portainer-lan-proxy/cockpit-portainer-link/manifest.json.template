@@ -1,0 +1,13 @@
+{
+    "version": 2,
+    "priority": 100,
+    "name": "portainer-link",
+    "content-security-policy": "frame-src __FRAME_SRC__",
+    "menu": {
+        "portainer": {
+            "label": "Portainer",
+            "order": 110,
+            "path": "index.html"
+        }
+    }
+}

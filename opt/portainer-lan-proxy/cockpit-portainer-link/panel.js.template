@@ -1,0 +1,12 @@
+const allowedHosts = __ALLOWED_HOSTS_JSON__;
+const host = allowedHosts.includes(location.hostname)
+  ? location.hostname : '__LAN_IP__';
+const url = 'https://' + host + ':__PORT__/';
+const frame = document.querySelector('iframe');
+document.querySelector('#direct').href = url;
+document.querySelector('#certificate').href = url;
+document.querySelector('#reload').onclick = () => {
+    document.querySelector('details').open = false;
+    frame.src = url;
+};
+frame.src = url;

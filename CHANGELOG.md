@@ -1,5 +1,19 @@
 # Changelog / Historial
 
+## v0.0.13.3a
+
+### English
+
+- Add optional HTTPS LAN proxy for Portainer (`opt/portainer-lan-proxy/`) backed by a system-trusted local CA, `/ca.crt` and `/install-ca-windows.cmd` download endpoints, optional Cockpit integration (`--install-cockpit-link` / `--no-cockpit-link`), and persisted `install.env` with `--reapply` support. Verified on the NUC (`whale-portainer-proxy.service` on `:9444`).
+- Fix Xbox controller detection in the floating desktop menu (`Ctrl+Alt+M`) in `src/media_center/xfce_shortcuts.py`: connect `controller.connected`/`unavailable`, read battery asynchronously (`xbox_battery` + `AsyncQuery` on open and every 60 s), update `DesktopReturnHint` dynamically, and close the menu with the `B` button.
+- Update `README.md`, `README.es.md`, `DEPENDENCIAS-Y-FLUJOS.md`, `docs/TESTING.md` and clean up completed entries in `docs/STATUS.md`.
+
+### Español
+
+- Añade proxy LAN HTTPS opcional para Portainer (`opt/portainer-lan-proxy/`) con CA local confiable para el sistema, endpoints de descarga `/ca.crt` y `/install-ca-windows.cmd`, integración opcional con Cockpit (`--install-cockpit-link` / `--no-cockpit-link`) y persistencia `install.env` con soporte `--reapply`. Verificado en el NUC (`whale-portainer-proxy.service` en `:9444`).
+- Corrige la detección del mando Xbox en el menú flotante de escritorio (`Ctrl+Alt+M`) en `src/media_center/xfce_shortcuts.py`: conecta `controller.connected`/`unavailable`, lee la batería de forma asíncrona (`xbox_battery` + `AsyncQuery` al abrir y cada 60 s), actualiza `DesktopReturnHint` dinámicamente y permite cerrar el menú con el botón `B`.
+- Actualiza `README.md`, `README.es.md`, `DEPENDENCIAS-Y-FLUJOS.md`, `docs/TESTING.md` y limpia entradas completadas en `docs/STATUS.md`.
+
 ## v0.0.13.3
 
 ### English

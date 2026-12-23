@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; gap: .65rem; padding: 8px 16px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #8794a555; }
+strong { margin-right: auto; font-size: 16px; }
+button, summary, a { cursor: pointer; color: #0066cc; font: inherit; }
+button, .btn { display: inline-block; padding: .3rem .75rem; border: 1px solid currentColor; border-radius: 5px; background: transparent; text-decoration: none; line-height: 1.25; }
+details > div { position: absolute; top: 52px; right: 12px; z-index: 10; max-width: min(440px, 90vw); max-height: calc(100vh - 76px); overflow-y: auto; padding: 16px; background: Canvas; box-shadow: 0 4px 24px #0004; border: 1px solid #8794a555; border-radius: 6px; }
+.ca-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.ca-guide { margin: 8px 0 12px; padding-left: 18px; }
+.ca-guide li { margin-bottom: 4px; }
+code { overflow-wrap: anywhere; }
+p:first-child { margin-top: 0; }
+iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+@media (prefers-color-scheme: dark) { button, summary, a { color: #8bc4ff; } }

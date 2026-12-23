@@ -18,6 +18,7 @@ En las tablas, las rutas de módulos se indican respecto a `src/media_center/`. 
 | Handoff o recuperación de Whale | `MainWindow._queue_session_handoff` y `_finish_session_handoff`; `supervisor.py`: `launch_eglfs`, `run_session_handoffs` | `drm_hotplug.py` para hotplug HDMI (`NETLINK_KOBJECT_UEVENT`) y reset DRM (`DPMS OFF` + `SetCrtc`), `ui/transitions.py` para `FadeCurtain` y el fundido de salida, `__main__.py` para disponibilidad, latidos y `SIGUSR1`, `xfce_session.py` y `session_processes.py` para sesiones hijas. [Alcance pendiente](docs/ROADMAP.md). |
 | Inicio nativo, permisos o recuperación de consola | `install.sh`, `packaging/native-setup.sh` y [docs/NATIVE_LOGIN.md](docs/NATIVE_LOGIN.md) | `packaging/whale-getty.sh`, `whale-profile.sh`, `whale-login.sh`, `whale-first-check.sh`, reglas udev y unidades de `packaging/systemd/`. |
 | Configuración, idioma o volúmenes | `config.py` y `config/defaults.toml` para ajustes; `i18n.py` para traducciones | `volume_launch.py`, `src/media_center/tools/volume_configurator.py` y `ops/ssd-monitor/` si afecta al automontaje. |
+| Proxy LAN HTTPS opcional de Portainer | `opt/portainer-lan-proxy/install.sh` y [opt/portainer-lan-proxy/README.md](opt/portainer-lan-proxy/README.md) | `opt/portainer-lan-proxy/nginx.conf.template` (incl. `/ca.crt` y `/install-ca-windows.cmd`), `whale-portainer-proxy.service.template`, `cockpit-portainer-link/` y `services/kiosk.py` (`wpe_kiosk_launch` usa el almacén CA del sistema con `cog`). |
 
 ## Flujos que cruzan módulos
 

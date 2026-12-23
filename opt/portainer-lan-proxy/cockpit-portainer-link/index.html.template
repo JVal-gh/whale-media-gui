@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portainer</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>Portainer</strong>
+    <a id="ca-crt" class="btn" href="ca.crt" download="whale-portainer-ca.crt">Descargar CA (.crt)</a>
+    <a id="ca-windows" class="btn" href="install-ca-windows.cmd" download="install-whale-portainer-ca.cmd">Instalador Windows (.cmd)</a>
+    <button type="button" id="reload">Recargar</button>
+    <a id="direct" class="btn" target="_blank" rel="noopener noreferrer">Abrir aparte ↗</a>
+    <details>
+      <summary class="btn">¿No carga el panel?</summary>
+      <div>
+        <p><strong>Instalar la CA local en este equipo (recomendado):</strong></p>
+        <div class="ca-actions">
+          <a class="btn" href="ca.crt" download="whale-portainer-ca.crt">Descargar CA (.crt)</a>
+          <a class="btn" href="install-ca-windows.cmd" download="install-whale-portainer-ca.cmd">Instalador Windows (.cmd)</a>
+        </div>
+        <ul class="ca-guide">
+          <li><strong>Windows:</strong> ejecuta el archivo <code>.cmd</code> como Administrador (o importa <code>ca.crt</code> en <em>Entidades de certificación raíz de confianza</em>).</li>
+          <li><strong>Android:</strong> Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA y selecciona <code>ca.crt</code>.</li>
+          <li><strong>iOS / iPadOS:</strong> descarga <code>ca.crt</code> en Safari, instálalo en Ajustes → Perfil descargado y actívalo en General → Información → Ajustes de confianza de certificados.</li>
+          <li><strong>Linux / macOS:</strong> en Linux cópialo a <code>/usr/local/share/ca-certificates/</code> y ejecuta <code>sudo update-ca-certificates</code>; en macOS impórtalo en Acceso a Llaveros (Sistema) y marca <em>Confiar siempre</em>.</li>
+        </ul>
+        <p><strong>Alternativa puntual:</strong> abre el acceso HTTPS y comprueba la huella SHA-256 del certificado del servidor antes de aceptarlo:</p>
+        <code>__TLS_SHA256__</code>
+        <p><a id="certificate" target="_blank" rel="noopener noreferrer">Abrir acceso HTTPS ↗</a></p>
+        <p><strong>Consejo:</strong> en Portainer (<em>Settings → Authentication</em>) puedes activar <em>Session lifetime = 30 días</em> para evitar iniciar sesión con frecuencia sin guardar contraseñas.</p>
+        Vuelve aquí y pulsa Recargar.
+      </div>
+    </details>
+  </header>
+  <iframe title="Administración de Portainer" referrerpolicy="no-referrer"></iframe>
+</body>
+</html>
