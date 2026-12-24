@@ -1,6 +1,4 @@
 """Probe the focused X11 application after a gamepad click, outside the UI thread."""
-import re
-import subprocess
 import sys
 import time
 
@@ -9,10 +7,11 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib
 
+from ..x11 import active_window_hex, window_pid_and_class
+
 
 def active_window():
-    prop = subprocess.check_output(["xprop", "-root", "_NET_ACTIVE_WINDOW"], text=True)
-    return re.search(r"0x[0-9a-fA-F]+", prop).group()
+    return active_window_hex()
 
 
 def editable_at(node, x, y, depth=0, web=False):
@@ -71,10 +70,13 @@ def wake_firefox():
 
 def check(x, y):
     window = active_window()
-    prop = subprocess.check_output(["xprop", "-id", window, "_NET_WM_PID", "WM_CLASS"], text=True)
-    pid = int(prop.splitlines()[0].split()[-1])
+    if not window:
+        return False
+    pid, prop = window_pid_and_class(window)
+    if pid is None:
+        return False
     app = find_app(pid)
-    firefox = "firefox" in prop.lower()
+    firefox = "firefox" in prop
     if not app and firefox:
         wake_firefox()
         while GLib.MainContext.default().iteration(False):
@@ -102,5 +104,5 @@ if __name__ == "__main__":
     try:
         if check(int(sys.argv[1]), int(sys.argv[2])):
             print("editable")
-    except (GLib.Error, OSError, subprocess.SubprocessError, ValueError, AttributeError):
+    except (GLib.Error, OSError, ValueError, AttributeError):
         pass

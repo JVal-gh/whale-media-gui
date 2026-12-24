@@ -1,15 +1,6 @@
 import re
-import subprocess
 
-
-def _properties(*args):
-    try:
-        return subprocess.run(
-            ["xprop", *args], capture_output=True, text=True, timeout=0.4,
-            check=False,
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
+from ..x11 import root_properties, window_properties
 
 
 class WindowWatch:
@@ -19,7 +10,7 @@ class WindowWatch:
         self.window = None
 
     def closed(self, own_id):
-        props = _properties("-root", "_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST")
+        props = root_properties("_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST")
         if "_NET_CLIENT_LIST(WINDOW)" not in props:
             return False
         clients = props.split("_NET_CLIENT_LIST(WINDOW)", 1)[1].splitlines()[0]
@@ -30,7 +21,7 @@ class WindowWatch:
         if active:
             wid = int(active.group(1), 16)
             if wid in ids and wid != own_id:
-                kind = _properties("-id", hex(wid), "_NET_WM_WINDOW_TYPE")
+                kind = window_properties(hex(wid), "_NET_WM_WINDOW_TYPE")
                 if "_NET_WM_WINDOW_TYPE_NORMAL" in kind or "not found" in kind:
                     self.window = wid
         return False

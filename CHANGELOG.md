@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.14
+
+### English
+
+- **M1 · Modular split and X11/XTest wrapper:** extract tile catalog/locking/order persistence to `services/tile_catalog.py`, shared UI components to `ui/widgets.py`, embedded dialogs to `ui/dialogs/` (`theme_options.py`, `resync_panel.py`, `power_confirmation.py`, `tile_dialogs.py`), and centralize `libX11`/`libXtst`/`libXfixes`/`xprop` in `x11.py` (migrating 6 consumers). Add `tools/test-x11-layer.py` (**10/10 OK**) and keep `tools/test-tile-catalog.py` (**14/14 OK**).
+- **M2 · Single QML engine (`WhaleController` + `TileListModel`):** add `ui/qml_bridge.py`, `ui/qml/CarouselView.qml` and `ui/qml/ClassicGridView.qml`; retire `ui/quick_carousel.qml`, `CarouselScrollArea`, `CarouselTile`, `ThemeTile`, the experimental carousel toggle and the `widget` test mode (`MediaCard` renamed to transitional `OptionCard` for QWidget dialogs until `0.0.14.1`). Add automatic `QT_QUICK_BACKEND=software` fallback in `ui/graphics.py` and `create_quick_view()`. Add `tools/test-qml-views.py` (**6/6 OK**).
+- **M3 · Responsive scaling (`720p`–`2160p`) and decoupled system layer:** add `compute_scale()` and `responsive_metrics()` in `ui/responsive.py`, `ui/qml/ThemeMetrics.qml` (fixing `ClassicGridView.qml` compact-mode anchor stretching with direct `x`/`y`/`width` positioning), `ui/system_layer.py` (`SystemHeader`, `RuntimeNoticeBanner`, `SystemCurtainController`, `SystemKeyboardController`), and 4K `requested_size` icon rendering in `accent.py` / `TileIconProvider`. Add `tools/test-responsive-metrics.py` (**4/4 OK**) and `tools/test-system-layer.py` (**5/5 OK**).
+- **M5 · Base QML packaging and multi-resolution VNC regression:** make Qt Quick/QML packages mandatory in `install.sh` and `dependencies.md` (EN/ES), update active command lists in `docs/TESTING.md`, remove obsolete `tools/quick-carousel-prototype.py`, extend `tools/test-ui-stability.py` with configurable resolution and scale checks, and verify `classic` and `quick` (exact-black `check_handoff`) in `Xtigervnc :2` across `1280x720`, `1920x1080`, `2560x1440` and `3840x2160`.
+
+### Español
+
+- **M1 · Despiece modular y capa X11/XTest:** extrae catálogo/bloqueo/orden a `services/tile_catalog.py`, componentes compartidos a `ui/widgets.py`, diálogos embebidos a `ui/dialogs/` (`theme_options.py`, `resync_panel.py`, `power_confirmation.py`, `tile_dialogs.py`), y encapsula `libX11`/`libXtst`/`libXfixes`/`xprop` en `x11.py` (6 consumidores migrados). Añade `tools/test-x11-layer.py` (**10/10 OK**) y mantiene `tools/test-tile-catalog.py` (**14/14 OK**).
+- **M2 · Motor QML único (`WhaleController` + `TileListModel`):** añade `ui/qml_bridge.py`, `ui/qml/CarouselView.qml` y `ui/qml/ClassicGridView.qml`; retira `ui/quick_carousel.qml`, `CarouselScrollArea`, `CarouselTile`, `ThemeTile`, la casilla experimental y el modo `widget` (`MediaCard` pasa a `OptionCard` transitorio en diálogos QWidget hasta `0.0.14.1`). Añade respaldo automático `QT_QUICK_BACKEND=software` en `ui/graphics.py` y `create_quick_view()`. Añade `tools/test-qml-views.py` (**6/6 OK**).
+- **M3 · Escalado responsive (`720p`–`2160p`) y capa de sistema separada:** añade `compute_scale()` y `responsive_metrics()` en `ui/responsive.py`, `ui/qml/ThemeMetrics.qml` (corrigiendo el estirado de anclas `compact` en `ClassicGridView.qml` mediante `x`/`y`/`width` directos), `ui/system_layer.py` (`SystemHeader`, `RuntimeNoticeBanner`, `SystemCurtainController`, `SystemKeyboardController`), e iconos `requested_size` para 4K en `accent.py` / `TileIconProvider`. Añade `tools/test-responsive-metrics.py` (**4/4 OK**) y `tools/test-system-layer.py` (**5/5 OK**).
+- **M5 · Empaquetado QML base y regresión VNC multi-resolución:** mueve los módulos Qt Quick/QML a los requisitos base en `install.sh` y `dependencies.md` (EN/ES), actualiza los comandos vigentes en `docs/TESTING.md`, retira el obsoleto `tools/quick-carousel-prototype.py`, amplía `tools/test-ui-stability.py` con resolución y verificación de escala, y valida `classic` y `quick` (`check_handoff` negro exacto) en `Xtigervnc :2` a `1280x720`, `1920x1080`, `2560x1440` y `3840x2160`.
+
 ## v0.0.13.4
 
 ### English

@@ -7,7 +7,11 @@ PYTHONPATH=src python3 tools/test-controller-handoff.py
 PYTHONPATH=src python3 tools/test-kiosk-overlay.py
 PYTHONPATH=src python3 tools/test-tile-catalog.py
 bash tools/test-native-login.sh
-for mode in classic widget quick; do
+PYTHONPATH=src python3 tools/test-x11-layer.py
+PYTHONPATH=src python3 tools/test-qml-views.py
+PYTHONPATH=src python3 tools/test-system-layer.py
+PYTHONPATH=src python3 tools/test-responsive-metrics.py
+for mode in classic quick; do
     PYTHONPATH=src python3 tools/test-ui-stability.py "$mode" || break
 done
 ```
@@ -181,7 +185,11 @@ Entorno: NUC `media-srv` (`192.168.0.13`, Debian 13), contenedor Docker `portain
    ```bash
    PYTHONPATH=src python3 tools/test-kiosk-overlay.py
    PYTHONPATH=src python3 tools/test-controller-handoff.py
-   for mode in classic widget quick; do
+   PYTHONPATH=src python3 tools/test-x11-layer.py
+   PYTHONPATH=src python3 tools/test-qml-views.py
+   PYTHONPATH=src python3 tools/test-system-layer.py
+   PYTHONPATH=src python3 tools/test-responsive-metrics.py
+   for mode in classic quick; do
        PYTHONPATH=src python3 tools/test-ui-stability.py "$mode" || break
    done
    ```
@@ -245,3 +253,19 @@ Ejecutadas en copia aislada `/tmp/whale-validate-kiosk` (sin tocar la sesión ac
   - `xfce_shortcuts.py` y `kiosk_bar.py` se cargan en cada apertura; `MainWindow` (nuevo tile **Teclado**) y `supervisor.py` se aplicarán al reiniciar Whale/el supervisor en `tty3`.
 
 Queda pendiente únicamente la prueba física con el mando Xbox real en `labwc` + `cog` y en XFCE en la TV.
+
+## Resultados 0.0.14 (motor QML único en VNC :2 multi-resolución)
+
+Entorno: NUC `media-srv`, copia aislada `/tmp/whale-m5b-vnc` (sin tocar `~/whale-native/src` ni la sesión física), `Xtigervnc :2` (`24 bit`, `xcb`, `QT_QUICK_BACKEND=software`, perfil `HOME` temporal). `tools/test-ui-stability.py` verifica escala (`window._scale == whale_controller.scaleFactor == compute_scale(...)`), 20 ciclos `classic` ↔ `carousel`, foco cabecera/Opciones, consultas asíncronas, lanzamiento/retorno y fotograma negro exacto en `check_handoff`.
+
+| Resolución | Escala | `test-ui-stability.py classic` | `test-ui-stability.py quick` | Capturas visuales (`classic` y `carousel`) |
+|---|---:|---|---|---|
+| `1280x720` | `0.75` | **OK** (`check_handoff` negro exacto) | **OK** (`check_handoff` negro exacto) | OK: sin solapes ni recortes, texto legible |
+| `1920x1080` | `1.00` | **OK** (`check_handoff` negro exacto) | **OK** (`check_handoff` negro exacto) | OK: proporciones base intactas |
+| `2560x1440` | `1.33` | **OK** (`check_handoff` negro exacto) | **OK** (`check_handoff` negro exacto) | OK: iconos y tipografía nítidos |
+| `3840x2160` | `2.00` | **OK** (`check_handoff` negro exacto) | **OK** (`check_handoff` negro exacto) | OK: iconos 4K (`requested_size`) y layout limpio |
+
+Suites adicionales ejecutadas bajo `xcb` (`DISPLAY=:2`, `1920x1080`, `QT_QUICK_BACKEND=software`):
+- `tools/test-responsive-metrics.py`: **4/4 OK** (`720p`, `1080p`, `1440p`, `2160p` × `carousel`/`classic` × `3`/`7`/`9` tiles).
+- `tools/test-qml-views.py`: **6/6 OK** (sin errores ni advertencias QML).
+- `tools/test-system-layer.py`: **5/5 OK**.

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWi
 
 from .section_header import SectionHeader
 from .transitions import enable_page_fades
+from .widgets import OptionCard
 
 
 def settings_catalog():
@@ -30,7 +31,6 @@ def settings_catalog():
 class SystemSettings(QWidget):
     def __init__(self, host):
         super().__init__(host)
-        from .main_window import MediaCard
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.host = host
@@ -69,7 +69,7 @@ class SystemSettings(QWidget):
         self.cards = []
         icons = {"Personal": "◈", "Hardware": "▣", "Sistema": "⚙", "Otros": "•••"}
         for i, group in enumerate(self.groups):
-            card = MediaCard(icons.get(group, "▣"), group, "Ajustes de XFCE")
+            card = OptionCard(icons.get(group, "▣"), group, "Ajustes de XFCE")
             card.set_responsive_scale(self.scale)
             card.setFixedSize(px(260), px(190))
             card.clicked.connect(lambda i=i: self.open_category(i))

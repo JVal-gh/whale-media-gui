@@ -46,18 +46,20 @@ def themed_stylesheet(style):
     return re.sub(pattern, replace, style)
 
 
-def tile_icon(symbol, brand=None, glyph_size=None):
+def tile_icon(symbol, brand=None, glyph_size=None, *, size: int = 40):
     from .brand_icons import brand_icon
-    size = 40
+    size = max(16, int(size))
+    pad = max(1, round(3 * size / 40))
     pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if brand:
-        brand_icon(brand).paint(painter, 3, 3, size - 6, size - 6)
+        brand_icon(brand).paint(painter, pad, pad, size - 2 * pad, size - 2 * pad)
     else:
         font = painter.font()
-        font.setPixelSize(glyph_size or 27)
+        base_glyph = glyph_size or 27
+        font.setPixelSize(max(10, round(base_glyph * size / 40)))
         painter.setFont(font)
         painter.setPen(QColor(accent_color()))
         painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, symbol)
@@ -67,8 +69,9 @@ def tile_icon(symbol, brand=None, glyph_size=None):
     return QIcon(pix)
 
 
-def tint_icon(source):
-    pix = source.pixmap(32, 32)
+def tint_icon(source, *, size: int = 32):
+    size = max(16, int(size))
+    pix = source.pixmap(size, size)
     painter = QPainter(pix)
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
     painter.fillRect(pix.rect(), QColor(accent_color()))

@@ -8,6 +8,8 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
+[Version 0.0.14](CHANGELOG.md#v0014) consolidates both **Classic** and **Carrusel** views onto a single Qt Quick/QML engine (`WhaleController` + `TileListModel` + `ThemeMetrics.qml`) with automatic `QT_QUICK_BACKEND=software` fallback, extracts the tile catalog, dialogs, X11/XTest wrapper and decoupled system layer (`system_layer.py`), and validates responsive scaling from `720p` to `2160p` in VNC `:2`.
+
 [Version 0.0.13.4](CHANGELOG.md#v00134) fixes the XFCE floating menu crash, unifies the on-screen keyboard backend across Qt and Wayland/Cog (`keyboard_backend.py`, decoupled `FloatingKeyboard`, `Keyboard` close-on-accept option), and adds Xbox controller navigation and pointer support in Cog (`evdev` + `uinput`, `72-whale-uinput.rules`).
 
 [Version 0.0.13.3a](CHANGELOG.md#v00133a) adds the optional HTTPS LAN proxy for Portainer (`opt/portainer-lan-proxy/`) with local CA and Cockpit integration, fixes Xbox controller detection, battery display and `B`-button close in the floating desktop menu (`Ctrl+Alt+M`), and builds on `0.0.13.3` QoS hardening.
@@ -53,7 +55,7 @@ The regular launcher opens Whale in the active graphical session. For supervised
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 ```
 
-Use the D-pad or stick to navigate, A to select and B to go back. F11 toggles fullscreen. In **Options → Interface**, you can enable the experimental Qt Quick carousel and restart Whale to try it.
+Use the D-pad or stick to navigate, A to select and B to go back. F11 toggles fullscreen. Both **Classic** and **Carrusel** use the unified Qt Quick/QML engine with `QT_QUICK_BACKEND=software` as fallback when GPU acceleration is unavailable.
 
 On the desktop, click a text field with the controller to open the keyboard. Press **Esc** to close it. If the app does not expose the field through AT-SPI, press **View + Menu** or **Ctrl + Alt + M** and choose **Open keyboard**.
 

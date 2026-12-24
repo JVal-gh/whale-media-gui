@@ -15,7 +15,10 @@ def requested():
 @contextmanager
 def graphics_startup():
     # Qt caches the compositor on first show. Don't pass our override to tiles.
-    previous = {key: os.environ.get(key) for key in ("QT_WIDGETS_RHI", "QT_WIDGETS_RHI_BACKEND")}
+    previous = {
+        key: os.environ.get(key)
+        for key in ("QT_WIDGETS_RHI", "QT_WIDGETS_RHI_BACKEND", "QT_QUICK_BACKEND")
+    }
     try:
         yield configure()
     finally:
@@ -47,6 +50,7 @@ def configure():
     os.environ["QT_WIDGETS_RHI"] = "0"
     os.environ.pop("QT_WIDGETS_RHI_BACKEND", None)
     if not requested() or os.environ.get("WHALE_DISABLE_GPU") == "1":
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
         return "CPU"
     try:
         result = subprocess.run(
@@ -54,8 +58,10 @@ def configure():
             capture_output=True, timeout=5, text=True,
         )
     except (OSError, subprocess.TimeoutExpired):
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
         return "CPU (OpenGL no disponible)"
     if result.returncode or not result.stdout.strip():
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
         return "CPU (OpenGL no disponible)"
     os.environ["QT_WIDGETS_RHI"] = "1"
     os.environ["QT_WIDGETS_RHI_BACKEND"] = "opengl"

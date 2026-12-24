@@ -14,12 +14,14 @@ Jellyfin is not part of a new installation. Add it later as a custom tile if des
 
 Automatic keyboard detection uses AT-SPI and X11. To update an existing manual installation, run `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core x11-utils`.
 
-Install the core interface and controller packages:
+Since 0.0.14, both the Classic and Carousel views require Qt Quick on X11 and EGLFS. Install the core interface and controller packages. On systems without a GPU, set `QT_QUICK_BACKEND=software` when launching Whale.
 
 ```bash
 sudo apt update
 sudo apt install python3 python3-pyside6.qtcore python3-pyside6.qtgui \
-  python3-pyside6.qtwidgets python3-pyside6.qtsvg python3-evdev \
+  python3-pyside6.qtwidgets python3-pyside6.qtsvg python3-pyside6.qtquickwidgets python3-evdev \
+  qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml \
+  qml6-module-qtqml-models qml6-module-qtqml-workerscript \
   python3-dbus python3-gi gir1.2-atspi-2.0 at-spi2-core bluez blueman libx11-6 libxtst6 libxfixes3 \
   x11-utils iproute2 util-linux xdg-utils
 ```
@@ -43,13 +45,9 @@ If using a virtual environment, create it with `--system-site-packages` to acces
 
 ### Native supervisor
 
-For [native login](docs/NATIVE_LOGIN.md), `--eglfs` adds KMS support, kbd, procps and Qt 6 QML modules for QtQuick, Window, QtQml, Models and WorkerScript. LightDM must already be enabled and running.
+For [native login](docs/NATIVE_LOGIN.md), `--eglfs` adds KMS support, kbd and procps. LightDM must already be enabled and running.
 
 For EGLFS with on-demand XFCE and manual X11 fallback, install `xinit`, `xauth`, `xserver-xorg`, `xfwm4` and `dbus-daemon`. Use `xserver-xephyr` for nested X11 tests, or `labwc`, `cog`, `gtk-layer-shell` (for `kiosk_bar`) and `flatpak` for the Moonlight and `--web-kiosk` Wayland handoffs (`cage` is no longer used in production). See [Whale supervisor](docs/SUPERVISOR.md) for the launch commands and local VT requirements.
-
-### Experimental Qt Quick carousel
-
-To test the accelerated carousel, install `python3-pyside6.qtquickwidgets` and its Debian dependencies. In **Options → Interface**, enable **Experimental Qt Quick carousel** and restart Whale. Uncheck it and restart to restore the normal carousel. The setting is off on new installs. `WHALE_QUICK_CAROUSEL=1` can override it for one launch. The experiment keeps the existing tile selection, order, controller navigation and launch logic, and replaces only the ribbon drawing.
 
 ### OpenGL acceleration
 
@@ -105,13 +103,19 @@ systemctl --user status whale-controller-monitor.service
 
 ## Español
 
-Para el [inicio nativo](docs/NATIVE_LOGIN.md), `--eglfs` añade soporte KMS, kbd, procps y los módulos QML de Qt 6 para QtQuick, Window, QtQml, Models y WorkerScript. LightDM debe estar habilitado y activo.
+Desde 0.0.14, las vistas Clásica y Carrusel usan Qt Quick tanto en X11 como en EGLFS. Para una instalación manual, añade estos paquetes obligatorios a la base. En equipos sin GPU, inicia Whale con `QT_QUICK_BACKEND=software`.
+
+```bash
+sudo apt install python3-pyside6.qtquickwidgets \
+  qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml \
+  qml6-module-qtqml-models qml6-module-qtqml-workerscript
+```
+
+Para el [inicio nativo](docs/NATIVE_LOGIN.md), `--eglfs` añade soporte KMS, kbd y procps. LightDM debe estar habilitado y activo.
 
 Para EGLFS con XFCE bajo demanda y recuperación manual a X11, instala `xinit`, `xauth`, `xserver-xorg`, `xfwm4` y `dbus-daemon`. Usa `xserver-xephyr` para pruebas X11 anidadas, o `labwc`, `cog`, `gtk-layer-shell` (para `kiosk_bar`) y `flatpak` para los traspasos Wayland de Moonlight y `--web-kiosk` (`cage` ya no se usa en producción). Consulta la [guía del supervisor](docs/SUPERVISOR.md) para los comandos y requisitos de la consola local.
 
 La apertura automática del teclado usa AT-SPI y X11. Para actualizar una instalación manual, ejecuta `sudo apt install python3-gi gir1.2-atspi-2.0 at-spi2-core x11-utils`.
-
-Para probar el carrusel experimental con Qt Quick, instala `python3-pyside6.qtquickwidgets` y sus dependencias de Debian. Marca **Opciones → Interfaz → Carrusel Qt Quick experimental** y reinicia Whale. Desmarca la casilla y reinicia para volver al carrusel habitual. El ajuste está desactivado en instalaciones nuevas. `WHALE_QUICK_CAROUSEL=1` permite activarlo solo para un arranque. El experimento reutiliza la selección, el orden, la navegación con mando y la apertura de tiles, cambiando solo el dibujo de la cinta.
 
 Ejecuta `bash install.sh` desde el proyecto en Debian 13 con XFCE/X11, conexión a Internet y una cuenta con sudo y systemd de usuario. Para simular solo APT con los índices locales usa `bash install.sh --dry-run`. El script contiene la lista completa de paquetes.
 

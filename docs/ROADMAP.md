@@ -1,6 +1,6 @@
 # Hoja de ruta
 
-Actualizado a `v0.0.13.4` (rama `refactor/stability`). Los números futuros son orientativos. Consulta [STATUS](STATUS.md) antes de elegir un bloque.
+Actualizado a `v0.0.14` (rama `refactor/stability`). Los números futuros son orientativos. Consulta [STATUS](STATUS.md) antes de elegir un bloque.
 
 ## P0 · Validación física en TV y NUC (`0.0.11.3` – `0.0.13.4`)
 
@@ -17,7 +17,7 @@ El código de los bloques `0.0.11.3` a `0.0.13.4` está implementado y validado 
 
 | Objetivo | Alcance |
 |---|---|
-| 0.0.14 · Motor QML único, modularización y escalado (incremental) | **M1 · Despiece y X11/XTest:** extraer catálogo/persistencia de `main_window.py` a `services/tile_catalog.py`, separar diálogos embebidos a `ui/dialogs/` y encapsular `libX11`/`libXtst`/`xprop` tras una capa común. **M2 · Contrato único y vistas QML:** implementar `WhaleController` + `TileListModel`, migrar `Quick` y `Classic` a QML y retirar las vistas heredadas en Qt Widgets (`Widget` y `Classic`), con `QT_QUICK_BACKEND=software` como respaldo. **M3 · Capa de sistema y escalado:** separar cortina de Silent Handoff, cabecera/energía, avisos y teclado de la vista principal, y validar fuentes, iconos, márgenes y navegación en `720p`, `1080p`, `1440p` y `2160p` (VNC `:2` y `test-ui-stability.py`). Durante esta etapa se conserva `QMainWindow` + `QQuickWidget` de forma transitoria como anfitrión de los diálogos de sistema. |
+| 0.0.14 · Motor QML único, modularización y escalado (completado) | **M1–M3 y M5 completados (`v0.0.14`):** `services/tile_catalog.py`, `ui/widgets.py`, `ui/dialogs/`, `x11.py`, contrato `WhaleController` + `TileListModel`, vistas `CarouselView.qml` y `ClassicGridView.qml` (vistas QWidget duplicadas retiradas, respaldo `QT_QUICK_BACKEND=software`), `ThemeMetrics.qml` + `responsive.py` (`720p`–`2160p`), `ui/system_layer.py`, paquetes QML base en `install.sh`/`dependencies.md` y regresión en VNC `:2` (`720p`–`2160p`). `QMainWindow` + `QQuickWidget` se conserva de forma transitoria para los diálogos de sistema hasta `0.0.14.1`. |
 | 0.0.14.1 · `QQuickWindow` puro y overlays QML | Tras validar `0.0.14` y las mediciones de `0.0.13` en TV, portar fondo/partículas (`QQuickPaintedItem`), cortina de Silent Handoff y los diálogos del sistema (`ThemeOptions`, `TileManager`, `Bluetooth`, `IconPicker`, `TextKeyboard`, `PowerConfirmation`, `Resync`) a overlays QML sobre `QQuickWindow` puro, retirando `QtWidgets` de la ventana principal. |
 | 0.0.15 · Consolidación | Instalación limpia en Debian 13, actualización conservando preferencias e `install.env`, rollback y regresión prolongada sobre el motor QML único. |
 | 0.1.0 | Primera versión estable propuesta. |

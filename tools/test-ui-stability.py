@@ -43,10 +43,29 @@ def check_handoff(window, status):
         exit_app.assert_called_once_with(status)
 
 
-def check_window(window, ui, status):
-    window.setFixedSize(1920, 1080)
+def parse_resolution(value: str) -> tuple[int, int]:
+    parts = value.lower().split("x", 1)
+    if len(parts) != 2:
+        raise SystemExit(f"Invalid resolution: {value} (expected WxH)")
+    try:
+        width, height = int(parts[0]), int(parts[1])
+    except ValueError as exc:
+        raise SystemExit(f"Invalid resolution: {value} (expected WxH)") from exc
+    if width <= 0 or height <= 0:
+        raise SystemExit(f"Invalid resolution: {value} (expected positive dimensions)")
+    return width, height
+
+
+def check_window(window, ui, status, size=(1920, 1080)):
+    width, height = size
+    expected_scale = ui.compute_scale(width, height, window.layout_config)
+    window.setFixedSize(width, height)
     window.showFullScreen()
     wait(550)
+    assert window._scale == expected_scale, f"Expected scale {expected_scale}, got {window._scale}"
+    assert abs(window.whale_controller.scaleFactor - window._scale) < 0.001, (
+        f"Controller scale {window.whale_controller.scaleFactor} != window scale {window._scale}"
+    )
     errors = []
     window.show_error = errors.append
     window.controller.timer.stop()
@@ -62,10 +81,8 @@ def check_window(window, ui, status):
     wait(100)
     window.apply_theme("carousel")
     page = window.carousel_page
-    assert (page.quick_ribbon is not None) == (os.environ["WHALE_QUICK_CAROUSEL"] == "1")
-    assert bool(page.tiles) == (page.quick_ribbon is None)
-    if page.quick_ribbon is not None:
-        assert page.quick_ribbon.isVisible()
+    assert page.quick_ribbon is not None
+    assert page.quick_ribbon.isVisible()
     page.selected = 0
     page.toggle_reorder()
     item = page.tile_app_indices[0]
@@ -76,9 +93,11 @@ def check_window(window, ui, status):
         window.apply_theme("classic")
         wait(40)
         assert window.focus_index == item and window.carousel_page is None
+        assert window.classic_quick_view is not None and window.classic_quick_view.isVisible()
         window.apply_theme("carousel")
         wait(40)
-        assert window.carousel_page.selected == 1 and not window.cards
+        assert window.carousel_page.selected == 1
+        assert window.carousel_page.quick_ribbon is not None and window.carousel_page.quick_ribbon.isVisible()
         assert window.home_pages.count() == 1
         assert len(window.findChildren(ui.StorageStatus)) == 1
         assert len(window.findChildren(ui.CarouselHomePage)) == 1
@@ -149,14 +168,20 @@ def main():
 
         app = QApplication([])
         app.setStyle("Fusion")
-        mode = sys.argv[1] if len(sys.argv) > 1 else "widget"
-        os.environ["WHALE_QUICK_CAROUSEL"] = "1" if mode == "quick" else "0"
-        QSettings("MediaCenter", "MediaCenterUI").setValue("theme", "classic" if mode == "classic" else "carousel")
+        mode = sys.argv[1] if len(sys.argv) > 1 else "quick"
+        if mode not in ("classic", "quick", "carousel"):
+            raise SystemExit(f"Unsupported mode: {mode} (use classic, quick, or carousel)")
+        resolution_arg = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("WHALE_TEST_RESOLUTION", "1920x1080")
+        width, height = parse_resolution(resolution_arg)
+        theme = "classic" if mode == "classic" else "carousel"
+        QSettings("MediaCenter", "MediaCenterUI").setValue("theme", theme)
         with patch.object(ui.Controller, "acquire", return_value=False), patch.object(ui.Controller, "poll"):
-            status = {"classic": HANDOFF_EXIT_STATUS, "widget": RETURN_FROM_FAILSAFE_STATUS,
+            status = {"classic": HANDOFF_EXIT_STATUS, "carousel": RETURN_FROM_FAILSAFE_STATUS,
                       "quick": RESTART_EXIT_STATUS}[mode]
-            check_window(ui.MainWindow(load_config(None)), ui, status)
-        print(mode, "OK")
+            window = ui.MainWindow(load_config(None))
+            expected_scale = ui.compute_scale(width, height, window.layout_config)
+            check_window(window, ui, status, size=(width, height))
+        print(mode, f"{width}x{height}", f"scale={expected_scale}", "OK")
 
 
 if __name__ == "__main__":

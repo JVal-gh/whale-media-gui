@@ -8,6 +8,8 @@ La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs
 
 La [versión 0.0.13](CHANGELOG.md#v0013) integra `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), corrige el último fotograma negro en los traspasos supervisados, congela la cinta QML durante la suspensión y carga la página «Acerca de» bajo demanda.
 
+La [versión 0.0.14](CHANGELOG.md#v0014) consolida las vistas **Classic** y **Carrusel** sobre un único motor Qt Quick/QML (`WhaleController` + `TileListModel` + `ThemeMetrics.qml`) con respaldo automático `QT_QUICK_BACKEND=software`, extrae el catálogo, los diálogos, la capa común X11/XTest y la capa de sistema (`system_layer.py`), y valida el escalado responsive de `720p` a `2160p` en VNC `:2`.
+
 La [versión 0.0.13.4](CHANGELOG.md#v00134) corrige el crash del menú flotante de XFCE, unifica el backend del teclado en pantalla para Qt y Wayland/Cog (`keyboard_backend.py`, `FloatingKeyboard` desacoplado y opción **Teclado** para cerrar al aceptar), y añade navegación y puntero con mando Xbox en Cog (`evdev` + `uinput`, `72-whale-uinput.rules`).
 
 La [versión 0.0.13.3a](CHANGELOG.md#v00133a) añade el proxy LAN HTTPS opcional para Portainer (`opt/portainer-lan-proxy/`) con CA local e integración en Cockpit, corrige la detección del mando Xbox, la lectura de batería y el cierre con botón `B` en el menú flotante de escritorio (`Ctrl+Alt+M`), y se apoya en el refuerzo de QoS de `0.0.13.3`.
@@ -51,7 +53,7 @@ Para instalar manualmente, sigue los pasos de [dependencies.md](dependencies.md)
 PYTHONPATH=src python3 -m media_center --config config/defaults.toml
 ```
 
-La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. F11 alterna la pantalla completa. En **Opciones → Interfaz** puedes activar el carrusel Qt Quick experimental y reiniciar Whale para probarlo.
+La cruceta y el stick permiten navegar, A selecciona y B vuelve atrás. F11 alterna la pantalla completa. Tanto **Classic** como **Carrusel** usan el motor Qt Quick/QML único con `QT_QUICK_BACKEND=software` como respaldo si no hay aceleración GPU.
 
 En el escritorio, haz clic con el mando en un campo de texto para abrir el teclado. Pulsa **Esc** para cerrarlo. Si la aplicación no expone el campo mediante AT-SPI, pulsa **View + Menu** o **Ctrl + Alt + M** y elige **Abrir teclado**.
 
