@@ -18,14 +18,22 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QIcon, QImage
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow, QSGRendererInterface
-from PySide6.QtQuickWidgets import QQuickWidget
 
 from .accent import accent_color, accent_tint, tile_icon, tint_icon
 
 
 QML_DIR = Path(__file__).with_name("qml")
+OVERLAYS_QML_DIR = QML_DIR / "overlays"
+BACKGROUND_QML_PATH = QML_DIR / "BackgroundLayer.qml"
 CAROUSEL_QML_PATH = QML_DIR / "CarouselView.qml"
 CLASSIC_QML_PATH = QML_DIR / "ClassicGridView.qml"
+POWER_CONFIRMATION_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "PowerConfirmationOverlay.qml"
+RESYNC_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "ResyncOverlay.qml"
+TEXT_KEYBOARD_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "TextKeyboardOverlay.qml"
+THEME_OPTIONS_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "ThemeOptionsOverlay.qml"
+ICON_PICKER_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "IconPickerOverlay.qml"
+TILE_MANAGER_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "TileManagerOverlay.qml"
+BLUETOOTH_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "BluetoothOverlay.qml"
 
 
 class TileListModel(QAbstractListModel):
@@ -392,7 +400,13 @@ def _build_quick_widget(
     controller: WhaleController,
     catalog_getter: Callable[[], list[dict]],
     parent=None,
-) -> QQuickWidget:
+):
+    from PySide6.QtQuickWidgets import QQuickWidget
+    from .qml_background import register_background_qml_types
+    from .qml_overlays import register_overlay_qml_types
+
+    register_background_qml_types()
+    register_overlay_qml_types()
     view = QQuickWidget(parent)
     engine = view.engine()
     engine.addImageProvider("tileicons", TileIconProvider(catalog_getter))
@@ -414,8 +428,10 @@ def create_quick_view(
     controller: WhaleController,
     catalog_getter: Callable[[], list[dict]],
     parent=None,
-) -> QQuickWidget:
+):
     """Create a QQuickWidget bound to `whale` and `tileModel` with software fallback."""
+    from PySide6.QtQuickWidgets import QQuickWidget
+
     view = _build_quick_widget(qml_path, controller, catalog_getter, parent)
     if view.status() == QQuickWidget.Status.Ready:
         return view

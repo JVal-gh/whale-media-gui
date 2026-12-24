@@ -269,3 +269,18 @@ Suites adicionales ejecutadas bajo `xcb` (`DISPLAY=:2`, `1920x1080`, `QT_QUICK_B
 - `tools/test-responsive-metrics.py`: **4/4 OK** (`720p`, `1080p`, `1440p`, `2160p` × `carousel`/`classic` × `3`/`7`/`9` tiles).
 - `tools/test-qml-views.py`: **6/6 OK** (sin errores ni advertencias QML).
 - `tools/test-system-layer.py`: **5/5 OK**.
+
+## Resultados 0.0.14.1 M4 (`QQuickWindow` puro y overlays QML)
+
+- **Windows (`offscreen`/`software`, `.venv\Scripts\python.exe`):**
+  - `tools/test-quick-window.py`: **7/7 OK** (incluye `test_runtime_startup_does_not_load_qtwidgets`: ni `PySide6.QtWidgets` ni `PySide6.QtQuickWidgets` se cargan en `sys.modules` en el arranque por defecto).
+  - `tools/test-qml-background.py`: **5/5 OK** (`WhaleBackgroundItem` / `BackgroundLayer.qml` en `QQuickView` puro).
+  - `tools/test-qml-overlays.py`: **5/5 OK** (`PowerConfirmationOverlay`, `ResyncOverlay`, `TextKeyboardOverlay`, `ThemeOptionsOverlay`).
+  - `tools/test-qml-management-overlays.py`: **4/4 OK** (`IconPickerOverlay`, `TileManagerOverlay`, `BluetoothOverlay`).
+  - `tools/test-qml-views.py`: **6/6 OK**, `tools/test-system-layer.py`: **5/5 OK**, `tools/test-x11-layer.py`: **10/10 OK**, `tools/test-display-sleep.py`: **4/4 OK**.
+- **NUC (`media-srv`, copia aislada limpiada):**
+  - `tools/test-quick-window.py` (`offscreen`/`software`): **6/6 OK**.
+  - `tools/test-tile-catalog.py`: **14/14 OK**, `tools/test-controller-handoff.py`: **39/39 OK**, `tools/test-kiosk-overlay.py`: **17/17 OK**.
+  - Prueba real `SIGUSR1` sobre `--quick-window --controller-policy disabled`: exit **`44`** con `focus.json` (`{"tile_id": "builtin-0"}`).
+  - Arranque real por defecto en `Xtigervnc :2` (`1920x1080`, `xcb`, `QT_QUICK_BACKEND=software`, perfil aislado): `DEFAULT_HOST_TYPE: QuickWindow`, `APP_TYPE: QGuiApplication`, `QML_ERRORS: []`, `VNC2_DEFAULT_HOST_OK`.
+  - *Limpieza `sys.modules` completada:* tras mover `load_layout_config` a `ui/responsive.py` y hacer perezosos los imports de `DesktopInput` y `QQuickWidget`, el arranque por defecto en `QuickWindow` no carga `PySide6.QtWidgets` ni `PySide6.QtQuickWidgets`.

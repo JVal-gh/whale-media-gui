@@ -1,0 +1,556 @@
+"""QtWidgets-free Python controllers for lightweight QML overlays."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+
+from PySide6.QtCore import Property, QObject, QSettings, Signal, Slot
+from PySide6.QtGui import QColor
+from PySide6.QtQml import qmlRegisterType
+
+from ..handoff import X11_FAILSAFE_ENV
+from ..input.mapping import load_mapping
+from ..services.display_sleep import SCREEN_SLEEP_OPTIONS, normalize_screen_sleep_minutes
+from .accent import COLORS, accent_color
+from .keyboard_backend import KeyboardBackend
+
+
+OVERLAYS_QML_DIR = Path(__file__).with_name("qml") / "overlays"
+POWER_CONFIRMATION_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "PowerConfirmationOverlay.qml"
+RESYNC_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "ResyncOverlay.qml"
+TEXT_KEYBOARD_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "TextKeyboardOverlay.qml"
+THEME_OPTIONS_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "ThemeOptionsOverlay.qml"
+
+_VALID_BG_MODES = ("none", "particles", "image", "system", "particles_prerender")
+_ACCENT_SWATCHES = (
+    "#91adff",
+    "#5b9dff",
+    "#35d5e5",
+    "#49d783",
+    "#ffd36b",
+    "#ff9f43",
+    "#ff6b6b",
+    "#c084fc",
+    "#f472b6",
+    "#a3e635",
+    "#e2e8f0",
+    "#7dd3fc",
+)
+_REGISTERED = False
+
+
+def _read_mount_points() -> list[str]:
+    paths: set[str] = set()
+
+    def decode(value: str) -> str:
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), value)
+
+    try:
+        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+            fields = line.split()
+            separator = fields.index("-")
+            filesystem = fields[separator + 1]
+            if filesystem not in {
+                "proc",
+                "sysfs",
+                "devtmpfs",
+                "devpts",
+                "tmpfs",
+                "cgroup",
+                "cgroup2",
+                "securityfs",
+                "debugfs",
+                "tracefs",
+                "pstore",
+                "mqueue",
+                "hugetlbfs",
+                "fusectl",
+                "configfs",
+                "autofs",
+                "binfmt_misc",
+            }:
+                paths.add(decode(fields[4]))
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        for line in Path("/etc/fstab").read_text(encoding="utf-8", errors="ignore").splitlines():
+            fields = line.split()
+            if len(fields) >= 3 and not line.lstrip().startswith("#") and fields[1].startswith("/"):
+                paths.add(decode(fields[1]))
+    except OSError:
+        pass
+    return sorted(paths)
+
+
+class QmlKeyboardController(QObject):
+    """Exposes KeyboardBackend state and 2D navigation to TextKeyboardOverlay.qml."""
+
+    textChanged = Signal()
+    titleChanged = Signal()
+    keysChanged = Signal()
+    accepted = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._backend = KeyboardBackend()
+        self._text = ""
+        self._title = ""
+
+    def _get_text(self) -> str:
+        return self._text
+
+    def _set_text(self, value: str) -> None:
+        new_text = str(value or "")
+        if new_text != self._text:
+            self._text = new_text
+            self.textChanged.emit()
+
+    text = Property(str, _get_text, _set_text, notify=textChanged)
+
+    def _get_title(self) -> str:
+        return self._title
+
+    def _set_title(self, value: str) -> None:
+        new_title = str(value or "")
+        if new_title != self._title:
+            self._title = new_title
+            self.titleChanged.emit()
+
+    title = Property(str, _get_title, _set_title, notify=titleChanged)
+
+    @Property("QVariantList", notify=keysChanged)
+    def keys(self) -> list[dict]:
+        focused = self._backend.focused_spec()
+        return [
+            {
+                "key": spec.key,
+                "display": spec.display,
+                "row": spec.row,
+                "col": spec.col,
+                "rowSpan": spec.row_span,
+                "colSpan": spec.col_span,
+                "kind": spec.kind,
+                "focused": focused is not None and spec.key == focused.key and spec.row == focused.row and spec.col == focused.col,
+            }
+            for spec in self._backend.specs
+        ]
+
+    @Property(str, notify=keysChanged)
+    def focusedKey(self) -> str:
+        spec = self._backend.focused_spec()
+        return spec.key if spec is not None else ""
+
+    @Property(bool, notify=keysChanged)
+    def upper(self) -> bool:
+        return self._backend.upper
+
+    @Property(bool, notify=keysChanged)
+    def symbols(self) -> bool:
+        return self._backend.symbols
+
+    @Property(int, notify=keysChanged)
+    def symbolPage(self) -> int:
+        return self._backend.symbol_page
+
+    @Slot()
+    @Slot(str)
+    @Slot(str, str)
+    def open(self, initial_text: str = "", title: str = "") -> None:
+        self._backend.reset()
+        self._set_text(initial_text)
+        self._set_title(title)
+        self.keysChanged.emit()
+
+    @Slot(int, int)
+    def moveFocus(self, dx: int, dy: int) -> None:
+        self._backend.move_focus(int(dx), int(dy))
+        self.keysChanged.emit()
+
+    @Slot(str)
+    def pressKey(self, key: str) -> None:
+        event = self._backend.press_key(str(key))
+        self._handle_event(event)
+
+    @Slot()
+    def activateFocused(self) -> None:
+        event = self._backend.activate_focused()
+        self._handle_event(event)
+
+    @Slot()
+    def backspace(self) -> None:
+        if self._text:
+            self._text = self._text[:-1]
+            self.textChanged.emit()
+
+    @Slot()
+    def accept(self) -> None:
+        self.accepted.emit(self._text)
+
+    @Slot()
+    def cancel(self) -> None:
+        self.cancelled.emit()
+
+    def _handle_event(self, event) -> None:
+        if event.kind == "accept":
+            self.accepted.emit(self._text)
+            return
+        if event.kind == "cancel":
+            self.cancelled.emit()
+            return
+        if event.kind == "backspace":
+            self.backspace()
+            return
+        if event.kind == "text":
+            self._text += event.text
+            self.textChanged.emit()
+            if event.rebuild:
+                self.keysChanged.emit()
+            return
+        if event.kind == "state" and event.rebuild:
+            self.keysChanged.emit()
+
+
+class QmlOptionsController(QObject):
+    """State and QSettings bridge for ThemeOptionsOverlay.qml without QtWidgets."""
+
+    persistSettingsChanged = Signal()
+    activeThemeChanged = Signal()
+    languageChanged = Signal()
+    screenSleepMinutesChanged = Signal()
+    drmWakeResetChanged = Signal()
+    keyboardCloseOnAcceptChanged = Signal(bool)
+    hardwareAccelerationChanged = Signal()
+    kioskOverlayControlsChanged = Signal()
+    backgroundModeChanged = Signal()
+    backgroundImageChanged = Signal()
+    accentColorChanged = Signal()
+    storagePathChanged = Signal()
+    storageVisibleChanged = Signal()
+    x11FailsafeChanged = Signal()
+    rendererLabelChanged = Signal()
+    mappingEntriesChanged = Signal()
+    mountPointsChanged = Signal()
+
+    themeApplied = Signal(str)
+    languageApplied = Signal(str)
+    accentApplied = Signal(str)
+    backgroundApplied = Signal(str, str)
+    screenSleepApplied = Signal(int, bool)
+    graphicsToggled = Signal(bool)
+    kioskOverlayToggled = Signal(bool)
+    storageSaved = Signal(str, bool)
+    resyncRequested = Signal()
+    volumeConfigRequested = Signal()
+    failsafeToggled = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._persist_settings = False
+        self._active_theme = "classic"
+        self._language = "es"
+        self._screen_sleep_minutes = 0
+        self._drm_wake_reset = True
+        self._keyboard_close_on_accept = False
+        self._hardware_acceleration = True
+        self._kiosk_overlay_controls = True
+        self._background_mode = "none"
+        self._background_image = ""
+        self._accent_color = accent_color()
+        self._storage_path = ""
+        self._storage_visible = False
+        self._x11_failsafe = os.environ.get(X11_FAILSAFE_ENV) == "1"
+        self._renderer_label = "Qt Quick"
+        self._mapping_entries = [{"control": e["control"], "description": e["description"]} for e in load_mapping()]
+        self._mount_points: list[str] = []
+
+    def _settings(self) -> QSettings:
+        return QSettings("MediaCenter", "MediaCenterUI")
+
+    def _save_value(self, key: str, value) -> None:
+        if self._persist_settings:
+            self._settings().setValue(key, value)
+
+    # --- Properties ---
+
+    def _get_persist_settings(self) -> bool:
+        return self._persist_settings
+
+    def _set_persist_settings(self, value: bool) -> None:
+        flag = bool(value)
+        if flag != self._persist_settings:
+            self._persist_settings = flag
+            self.persistSettingsChanged.emit()
+
+    persistSettings = Property(bool, _get_persist_settings, _set_persist_settings, notify=persistSettingsChanged)
+
+    @Property(str, notify=activeThemeChanged)
+    def activeTheme(self) -> str:
+        return self._active_theme
+
+    @Property(str, notify=languageChanged)
+    def language(self) -> str:
+        return self._language
+
+    @Property(int, notify=screenSleepMinutesChanged)
+    def screenSleepMinutes(self) -> int:
+        return self._screen_sleep_minutes
+
+    @Property(bool, notify=drmWakeResetChanged)
+    def drmWakeReset(self) -> bool:
+        return self._drm_wake_reset
+
+    @Property(bool, notify=keyboardCloseOnAcceptChanged)
+    def keyboardCloseOnAccept(self) -> bool:
+        return self._keyboard_close_on_accept
+
+    @Property(bool, notify=hardwareAccelerationChanged)
+    def hardwareAcceleration(self) -> bool:
+        return self._hardware_acceleration
+
+    @Property(bool, notify=kioskOverlayControlsChanged)
+    def kioskOverlayControls(self) -> bool:
+        return self._kiosk_overlay_controls
+
+    @Property(str, notify=backgroundModeChanged)
+    def backgroundMode(self) -> str:
+        return self._background_mode
+
+    @Property(str, notify=backgroundImageChanged)
+    def backgroundImage(self) -> str:
+        return self._background_image
+
+    @Property(str, notify=accentColorChanged)
+    def accentColor(self) -> str:
+        return self._accent_color
+
+    @Property(str, notify=storagePathChanged)
+    def storagePath(self) -> str:
+        return self._storage_path
+
+    @Property(bool, notify=storageVisibleChanged)
+    def storageVisible(self) -> bool:
+        return self._storage_visible
+
+    @Property(bool, notify=x11FailsafeChanged)
+    def x11Failsafe(self) -> bool:
+        return self._x11_failsafe
+
+    def _get_renderer_label(self) -> str:
+        return self._renderer_label
+
+    def _set_renderer_label(self, value: str) -> None:
+        text = str(value or "Qt Quick")
+        if text != self._renderer_label:
+            self._renderer_label = text
+            self.rendererLabelChanged.emit()
+
+    rendererLabel = Property(str, _get_renderer_label, _set_renderer_label, notify=rendererLabelChanged)
+
+    @Property("QVariantList", constant=True)
+    def screenSleepOptions(self) -> list[dict]:
+        return [{"minutes": minutes, "label": label} for minutes, label in SCREEN_SLEEP_OPTIONS]
+
+    @Property("QVariantList", notify=mappingEntriesChanged)
+    def mappingEntries(self) -> list[dict]:
+        return self._mapping_entries
+
+    @Property("QStringList", notify=mountPointsChanged)
+    def mountPoints(self) -> list[str]:
+        return self._mount_points
+
+    @Property("QStringList", constant=True)
+    def accentSwatches(self) -> list[str]:
+        return list(_ACCENT_SWATCHES)
+
+    # --- Slots ---
+
+    @Slot()
+    def loadFromSettings(self) -> None:
+        settings = self._settings()
+        theme = str(settings.value("theme", "classic") or "classic")
+        self._active_theme = "carousel" if theme == "carousel" else "classic"
+        self.activeThemeChanged.emit()
+
+        lang = str(settings.value("language", "es") or "es")
+        self._language = "en" if lang == "en" else "es"
+        self.languageChanged.emit()
+
+        self._screen_sleep_minutes = normalize_screen_sleep_minutes(settings.value("screen/sleep_minutes", 0))
+        self.screenSleepMinutesChanged.emit()
+
+        self._drm_wake_reset = settings.value("screen/drm_wake_reset", True, type=bool)
+        self.drmWakeResetChanged.emit()
+
+        self._keyboard_close_on_accept = settings.value("keyboard/close_on_accept", False, type=bool)
+        self.keyboardCloseOnAcceptChanged.emit(self._keyboard_close_on_accept)
+
+        self._hardware_acceleration = settings.value("graphics/accelerated", True, type=bool)
+        self.hardwareAccelerationChanged.emit()
+
+        self._kiosk_overlay_controls = settings.value("kiosk/overlay_controls", True, type=bool)
+        self.kioskOverlayControlsChanged.emit()
+
+        bg_mode = str(settings.value("background/mode", "none") or "none")
+        self._background_mode = bg_mode if bg_mode in _VALID_BG_MODES else "none"
+        self.backgroundModeChanged.emit()
+
+        self._background_image = str(settings.value("background/image", "") or "")
+        self.backgroundImageChanged.emit()
+
+        color = QColor(str(settings.value("accent", COLORS["Azul"]) or COLORS["Azul"]))
+        self._accent_color = color.name() if color.isValid() else COLORS["Azul"]
+        self.accentColorChanged.emit()
+
+        self._storage_path = str(settings.value("storage/path", "") or "")
+        self.storagePathChanged.emit()
+
+        self._storage_visible = settings.value("storage/visible", False, type=bool)
+        self.storageVisibleChanged.emit()
+
+        failsafe = os.environ.get(X11_FAILSAFE_ENV) == "1"
+        if failsafe != self._x11_failsafe:
+            self._x11_failsafe = failsafe
+            self.x11FailsafeChanged.emit()
+
+    @Slot()
+    def refreshMounts(self) -> None:
+        self._mount_points = _read_mount_points()
+        self.mountPointsChanged.emit()
+
+    @Slot()
+    def refreshMapping(self) -> None:
+        self._mapping_entries = [{"control": e["control"], "description": e["description"]} for e in load_mapping()]
+        self.mappingEntriesChanged.emit()
+
+    @Slot(str)
+    def applyTheme(self, theme_id: str) -> None:
+        normalized = "carousel" if theme_id == "carousel" else "classic"
+        if normalized != self._active_theme:
+            self._active_theme = normalized
+            self.activeThemeChanged.emit()
+        self._save_value("theme", normalized)
+        self.themeApplied.emit(normalized)
+
+    @Slot(str)
+    def applyLanguage(self, lang: str) -> None:
+        normalized = "en" if lang == "en" else "es"
+        if normalized != self._language:
+            self._language = normalized
+            self.languageChanged.emit()
+        self._save_value("language", normalized)
+        self.languageApplied.emit(normalized)
+
+    @Slot(str)
+    def applyAccent(self, hex_color: str) -> None:
+        chosen = QColor(str(hex_color or ""))
+        if not chosen.isValid():
+            return
+        name = chosen.name()
+        if name != self._accent_color:
+            self._accent_color = name
+            self.accentColorChanged.emit()
+        self._save_value("accent", name)
+        self.accentApplied.emit(name)
+
+    @Slot()
+    def resetAccent(self) -> None:
+        self.applyAccent(COLORS["Azul"])
+
+    @Slot(str)
+    @Slot(str, str)
+    def applyBackground(self, mode: str, path: str = "") -> None:
+        normalized = mode if mode in _VALID_BG_MODES else "none"
+        new_path = str(path or "")
+        if normalized != self._background_mode:
+            self._background_mode = normalized
+            self.backgroundModeChanged.emit()
+        if new_path != self._background_image:
+            self._background_image = new_path
+            self.backgroundImageChanged.emit()
+        self._save_value("background/mode", normalized)
+        self._save_value("background/image", new_path)
+        self.backgroundApplied.emit(normalized, new_path)
+
+    @Slot(int)
+    def applyScreenSleep(self, minutes: int) -> None:
+        normalized = normalize_screen_sleep_minutes(minutes)
+        if normalized != self._screen_sleep_minutes:
+            self._screen_sleep_minutes = normalized
+            self.screenSleepMinutesChanged.emit()
+        self._save_value("screen/sleep_minutes", normalized)
+        self.screenSleepApplied.emit(normalized, self._drm_wake_reset)
+
+    @Slot(bool)
+    def setDrmWakeReset(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag != self._drm_wake_reset:
+            self._drm_wake_reset = flag
+            self.drmWakeResetChanged.emit()
+        self._save_value("screen/drm_wake_reset", flag)
+        self.screenSleepApplied.emit(self._screen_sleep_minutes, flag)
+
+    @Slot(bool)
+    def setKeyboardCloseOnAccept(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag != self._keyboard_close_on_accept:
+            self._keyboard_close_on_accept = flag
+            self.keyboardCloseOnAcceptChanged.emit(flag)
+        self._save_value("keyboard/close_on_accept", flag)
+
+    @Slot(bool)
+    def setHardwareAcceleration(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag != self._hardware_acceleration:
+            self._hardware_acceleration = flag
+            self.hardwareAccelerationChanged.emit()
+        self._save_value("graphics/accelerated", flag)
+        self.graphicsToggled.emit(flag)
+
+    @Slot(bool)
+    def setKioskOverlayControls(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag != self._kiosk_overlay_controls:
+            self._kiosk_overlay_controls = flag
+            self.kioskOverlayControlsChanged.emit()
+        self._save_value("kiosk/overlay_controls", flag)
+        self.kioskOverlayToggled.emit(flag)
+
+    @Slot(str, bool)
+    def saveStorage(self, path: str, visible: bool) -> None:
+        new_path = str(path or "")
+        flag = bool(visible)
+        if new_path != self._storage_path:
+            self._storage_path = new_path
+            self.storagePathChanged.emit()
+        if flag != self._storage_visible:
+            self._storage_visible = flag
+            self.storageVisibleChanged.emit()
+        self._save_value("storage/path", new_path)
+        self._save_value("storage/visible", flag)
+        self.storageSaved.emit(new_path, flag)
+
+    @Slot()
+    def requestResync(self) -> None:
+        self.resyncRequested.emit()
+
+    @Slot()
+    def requestVolumeConfig(self) -> None:
+        self.volumeConfigRequested.emit()
+
+    @Slot()
+    def toggleFailsafe(self) -> None:
+        self.failsafeToggled.emit()
+
+
+def register_overlay_qml_types() -> None:
+    global _REGISTERED
+    if not _REGISTERED:
+        qmlRegisterType(QmlKeyboardController, "Whale.Overlays", 1, 0, "KeyboardController")
+        qmlRegisterType(QmlOptionsController, "Whale.Overlays", 1, 0, "OptionsController")
+        _REGISTERED = True
+    from .qml_management_overlays import register_management_overlay_qml_types
+
+    register_management_overlay_qml_types()

@@ -1,5 +1,21 @@
 # Changelog / Historial
 
+## v0.0.14.1
+
+### English
+
+- **M4-A · Pure `QQuickWindow` host:** add `ui/qml/Main.qml`, `ui/qml/SystemHeader.qml` and `ui/quick_window.py` (`QuickWindow` on `QGuiApplication`) as the default host in `__main__.py` (`--legacy-window` retains `MainWindow` temporarily). Complete focus/navigation parity (`carousel` vs `classic`), reorder exit with `A`, carousel click-to-select, deferred overlay open/close with generation guard, sleep/wake input suppression (`MouseMove` <500 ms, key autorepeat until `KeyRelease`, held controller direction), `SIGUSR1` restart (`44`) with `focus.json`, and lazy/decoupled imports so neither `PySide6.QtWidgets` nor `PySide6.QtQuickWidgets` loads in `sys.modules` at default startup (`load_layout_config()` moved to `ui/responsive.py`).
+- **M4-B · QML background and particles:** add `ui/qml_background.py` (`WhaleBackgroundItem`, pure `QtGui` blur, `Whale.Background 1.0`) and `ui/qml/BackgroundLayer.qml`, plus optional `accent` parameter in `PrerenderParticles`.
+- **M4-C & M4-D · Self-contained QML overlays:** add `ui/qml_overlays.py` (`Whale.Overlays 1.0`) and `ui/qml_management_overlays.py` (lazy `dbus`), plus `PowerConfirmationOverlay.qml`, `ResyncOverlay.qml`, `TextKeyboardOverlay.qml`, `ThemeOptionsOverlay.qml`, `IconPickerOverlay.qml`, `TileManagerOverlay.qml` and `BluetoothOverlay.qml`. Include `ui/qml/overlays/*.qml` in `pyproject.toml`.
+- **M4-E · Regression tests and docs:** add `tools/test-qml-background.py` (**5/5 OK**), `tools/test-qml-overlays.py` (**5/5 OK**), `tools/test-qml-management-overlays.py` (**4/4 OK**), and `tools/test-quick-window.py` (**7/7 OK**). Verified on Windows (`offscreen`/`software`) and NUC (isolated suites, `SIGUSR1` → `44`, and `Xtigervnc :2` default host startup).
+
+### Español
+
+- **M4-A · Host `QQuickWindow` puro:** añade `ui/qml/Main.qml`, `ui/qml/SystemHeader.qml` y `ui/quick_window.py` (`QuickWindow` sobre `QGuiApplication`) como host por defecto en `__main__.py` (`--legacy-window` conserva `MainWindow` temporalmente). Completa navegación `carousel`/`classic`, salida de reordenación con `A`, clic en tile no seleccionado de `carousel`, apertura/cierre diferido de overlays con generación, supresión de entrada al despertar (`MouseMove` <500 ms, autorrepetición de tecla hasta `KeyRelease` y dirección de mando mantenida), reinicio `SIGUSR1` (`44`) con `focus.json` e imports perezosos/desacoplados para que ni `PySide6.QtWidgets` ni `PySide6.QtQuickWidgets` se carguen en `sys.modules` en el arranque por defecto (`load_layout_config()` movido a `ui/responsive.py`).
+- **M4-B · Fondo y partículas QML:** añade `ui/qml_background.py` (`WhaleBackgroundItem`, blur puro `QtGui`, `Whale.Background 1.0`) y `ui/qml/BackgroundLayer.qml`, además del parámetro opcional `accent` en `PrerenderParticles`.
+- **M4-C y M4-D · Overlays QML autocontenidos:** añade `ui/qml_overlays.py` (`Whale.Overlays 1.0`) y `ui/qml_management_overlays.py` (`dbus` perezoso), junto a `PowerConfirmationOverlay.qml`, `ResyncOverlay.qml`, `TextKeyboardOverlay.qml`, `ThemeOptionsOverlay.qml`, `IconPickerOverlay.qml`, `TileManagerOverlay.qml` y `BluetoothOverlay.qml`. Incluye `ui/qml/overlays/*.qml` en `pyproject.toml`.
+- **M4-E · Regresión y documentación:** añade `tools/test-qml-background.py` (**5/5 OK**), `tools/test-qml-overlays.py` (**5/5 OK**), `tools/test-qml-management-overlays.py` (**4/4 OK**) y `tools/test-quick-window.py` (**7/7 OK**). Validado en Windows (`offscreen`/`software`) y en el NUC (suites aisladas, `SIGUSR1` → `44` y arranque por defecto en `Xtigervnc :2`).
+
 ## v0.0.14
 
 ### English

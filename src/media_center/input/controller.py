@@ -9,7 +9,6 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer, Signal
 
 from ..handoff import controller_policy
-from .desktop import DesktopInput
 
 
 SYS_INPUT = Path("/sys/class/input")
@@ -200,6 +199,8 @@ class Controller(QObject):
     def enter_desktop(self) -> bool:
         if self.desktop is not None:
             return True
+        from .desktop import DesktopInput
+
         try:
             self.desktop = DesktopInput(self.ecodes)
         except (OSError, RuntimeError) as exc:

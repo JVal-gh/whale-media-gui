@@ -99,12 +99,7 @@ class StorageStatus(QWidget):
         timeout.start(3000)
 
 
-def load_layout_config() -> dict:
-    path = Path(__file__).with_name("layout.toml")
-    try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+from .responsive import load_layout_config
 
 
 def header_container(layout: QHBoxLayout, height: int) -> QWidget:

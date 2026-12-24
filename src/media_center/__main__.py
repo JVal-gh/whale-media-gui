@@ -6,23 +6,21 @@ import os
 import signal
 import sys
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QWindow
 from PySide6.QtCore import QSocketNotifier, QTimer
 
 from .config import load_config
 from .handoff import (
     CONTROLLER_POLICY_ENV, PHYSICAL_OUTPUT_BUSY_STATUS, READY_FD_ENV, SUPERVISED_ENV, take_controller_permission,
 )
-from .ui.main_window import MainWindow
-from .ui.rounded_controls import RoundedControls
 from .ui.graphics import graphics_startup
-from .i18n import InterfaceLanguage
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Interfaz multimedia a pantalla completa")
     parser.add_argument("--config", help="Ruta de configuración TOML")
+    parser.add_argument("--quick-window", action="store_true", help="Usar el host QML de 0.0.14.1 (por defecto)")
+    parser.add_argument("--legacy-window", action="store_true", help="Usar temporalmente el host legado QMainWindow")
     parser.add_argument("--platform", choices=("xcb", "eglfs"), help="Seleccionar la plataforma gráfica de Qt")
     parser.add_argument("--controller-policy", choices=("enabled", "disabled"),
                         help="Set controller capture policy for a standalone session")
@@ -49,24 +47,35 @@ def main() -> int:
     if os.environ.get("QT_QPA_PLATFORM", "").partition(":")[0] == "eglfs":
         os.environ.setdefault("QT_QPA_EGLFS_HIDECURSOR", "1")
     with graphics_startup() as renderer:
-        app, window = create_window(args.config, renderer)
+        app, window = create_window(args.config, renderer, quick_window=not args.legacy_window)
     return app.exec()
 
 
-def create_window(config, renderer):
+def create_window(config, renderer, *, quick_window=True):
     if os.environ.get("QT_QPA_PLATFORM", "").partition(":")[0] == "eglfs":
         os.environ.setdefault("QT_QPA_EGLFS_HIDECURSOR", "1")
-    app = QApplication([sys.argv[0]])
-    app.setProperty("renderer", renderer)
-    app.setApplicationName("Media Center UI")
-    app.setStyle("Fusion")
-    app.interface_language = InterfaceLanguage(app)
-    app.rounded_controls = RoundedControls(app)
-    app.installEventFilter(app.rounded_controls)
+    if quick_window:
+        app = QGuiApplication([sys.argv[0]])
+        app.setProperty("renderer", renderer)
+        app.setApplicationName("Media Center UI")
+        from .ui.quick_window import QuickWindow as window_type
+    else:
+        from PySide6.QtWidgets import QApplication
+        from .i18n import InterfaceLanguage
+        from .ui.rounded_controls import RoundedControls
+        from .ui.main_window import MainWindow as window_type
+
+        app = QApplication([sys.argv[0]])
+        app.setProperty("renderer", renderer)
+        app.setApplicationName("Media Center UI")
+        app.setStyle("Fusion")
+        app.interface_language = InterfaceLanguage(app)
+        app.rounded_controls = RoundedControls(app)
+        app.installEventFilter(app.rounded_controls)
     # One application font, including standalone floating windows.
     family = "DejaVu Sans" if "DejaVu Sans" in QFontDatabase.families() else QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
     app.setFont(QFont(family))
-    window = MainWindow(load_config(config), capture_allowed=take_controller_permission(os.environ))
+    window = window_type(load_config(config), capture_allowed=take_controller_permission(os.environ))
     if app.platformName() == "eglfs" or window.config["ui"].get("fullscreen", True):
         window.showFullScreen()
     else:
@@ -135,7 +144,7 @@ def report_visible_window(window):
     def report_liveness():
         nonlocal exposed
         if not exposed:
-            handle = window.windowHandle()
+            handle = window if isinstance(window, QWindow) else window.windowHandle()
             if handle is None or not handle.isExposed():
                 return
             exposed = True

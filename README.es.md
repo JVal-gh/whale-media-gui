@@ -8,6 +8,8 @@ La [versión 0.0.11](CHANGELOG.md#v0011) incorpora [inicio nativo en EGLFS](docs
 
 La [versión 0.0.13](CHANGELOG.md#v0013) integra `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), corrige el último fotograma negro en los traspasos supervisados, congela la cinta QML durante la suspensión y carga la página «Acerca de» bajo demanda.
 
+La [versión 0.0.14.1](CHANGELOG.md#v00141) pasa el host por defecto a `QQuickWindow` puro (`QuickWindow` sobre `QGuiApplication`, `--legacy-window` conservado temporalmente) con fondo/partículas QML (`Whale.Background 1.0`), overlays QML autocontenidos (`Whale.Overlays 1.0`), cero carga de `QtWidgets`/`QtQuickWidgets` en el arranque por defecto y paridad de foco/suspensión/handoff/`SIGUSR1` validada en Windows y en el NUC.
+
 La [versión 0.0.14](CHANGELOG.md#v0014) consolida las vistas **Classic** y **Carrusel** sobre un único motor Qt Quick/QML (`WhaleController` + `TileListModel` + `ThemeMetrics.qml`) con respaldo automático `QT_QUICK_BACKEND=software`, extrae el catálogo, los diálogos, la capa común X11/XTest y la capa de sistema (`system_layer.py`), y valida el escalado responsive de `720p` a `2160p` en VNC `:2`.
 
 La [versión 0.0.13.4](CHANGELOG.md#v00134) corrige el crash del menú flotante de XFCE, unifica el backend del teclado en pantalla para Qt y Wayland/Cog (`keyboard_backend.py`, `FloatingKeyboard` desacoplado y opción **Teclado** para cerrar al aceptar), y añade navegación y puntero con mando Xbox en Cog (`evdev` + `uinput`, `72-whale-uinput.rules`).

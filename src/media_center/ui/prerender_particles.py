@@ -21,8 +21,8 @@ class PrerenderParticles:
         self.positions = []
         self.next_color_check = 0
 
-    def prepare(self):
-        color = accent_tint("#779ee4")
+    def prepare(self, accent=None):
+        color = accent_tint("#779ee4") if accent is None else accent_tint("#779ee4", accent)
         if self.color == color.name():
             return
         self.color = color.name()
@@ -41,10 +41,15 @@ class PrerenderParticles:
                 painter.end()
                 self.sprites[size, level] = pixmap
 
-    def advance(self, elapsed, width, height, *, full_frame=False):
+    def advance(self, elapsed, width, height, *, full_frame=False, accent=None):
         if width < 1 or height < 1:
             return QRegion()
-        if elapsed >= self.next_color_check:
+        if accent is not None:
+            expected_color = accent_tint("#779ee4", accent).name()
+            if self.color != expected_color or elapsed >= self.next_color_check:
+                self.prepare(accent)
+                self.next_color_check = elapsed + 1000
+        elif elapsed >= self.next_color_check:
             self.prepare()
             self.next_color_check = elapsed + 1000
         dirty = QRegion()

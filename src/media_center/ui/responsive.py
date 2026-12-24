@@ -1,5 +1,15 @@
+from pathlib import Path
 import re
+import tomllib
 from collections.abc import Mapping
+
+
+def load_layout_config() -> dict:
+    path = Path(__file__).with_name("layout.toml")
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
 
 
 def compute_scale(width: float, height: float, layout_config: Mapping | None = None) -> float:

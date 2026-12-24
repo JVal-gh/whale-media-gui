@@ -8,6 +8,8 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
+[Version 0.0.14.1](CHANGELOG.md#v00141) switches the default host to pure `QQuickWindow` (`QuickWindow` on `QGuiApplication`, `--legacy-window` retained temporarily) with QML background/particles (`Whale.Background 1.0`), self-contained QML overlays (`Whale.Overlays 1.0`), zero `QtWidgets`/`QtQuickWidgets` loaded at default startup, and full focus/sleep/handoff/`SIGUSR1` parity verified on Windows and NUC.
+
 [Version 0.0.14](CHANGELOG.md#v0014) consolidates both **Classic** and **Carrusel** views onto a single Qt Quick/QML engine (`WhaleController` + `TileListModel` + `ThemeMetrics.qml`) with automatic `QT_QUICK_BACKEND=software` fallback, extracts the tile catalog, dialogs, X11/XTest wrapper and decoupled system layer (`system_layer.py`), and validates responsive scaling from `720p` to `2160p` in VNC `:2`.
 
 [Version 0.0.13.4](CHANGELOG.md#v00134) fixes the XFCE floating menu crash, unifies the on-screen keyboard backend across Qt and Wayland/Cog (`keyboard_backend.py`, decoupled `FloatingKeyboard`, `Keyboard` close-on-accept option), and adds Xbox controller navigation and pointer support in Cog (`evdev` + `uinput`, `72-whale-uinput.rules`).
