@@ -22,7 +22,7 @@ Violeta|Violet
 Rosa|Pink
 Acerca de|About
 Información de Whale Media GUI|Whale Media GUI information
-Versión: 0.0.13.3a|Version: 0.0.13.3a
+Versión: 0.0.13.4|Version: 0.0.13.4
 El mando está desactivado en esta sesión.|Controller capture is disabled in this session.
 Creador: JVal-gh|Creator: JVal-gh
 Licencia: GPLv3|License: GPLv3
@@ -170,6 +170,9 @@ Sin apagado|Never
 2 h|2 h
 Recuperación DRM (HDMI 2.0) al despertar|DRM recovery (HDMI 2.0) on wake
 Menú flotante y teclado en pantalla en WebKit/Cog|Floating menu and on-screen keyboard in WebKit/Cog
+Comportamiento del teclado en pantalla|On-screen keyboard behavior
+Configura el comportamiento del teclado en pantalla|Configure on-screen keyboard behavior
+Cerrar el teclado automáticamente al pulsar Aceptar|Automatically close the keyboard when pressing Accept
 No se pudo iniciar el modo X11-Fallback.|Could not start X11-Fallback mode.
 El modo X11-Fallback requiere iniciar Whale con el supervisor.|X11-Fallback mode requires launching Whale with the supervisor.
 Whale ya está en modo X11.|Whale is already running on X11.

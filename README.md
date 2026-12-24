@@ -8,6 +8,8 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
+[Version 0.0.13.4](CHANGELOG.md#v00134) fixes the XFCE floating menu crash, unifies the on-screen keyboard backend across Qt and Wayland/Cog (`keyboard_backend.py`, decoupled `FloatingKeyboard`, `Keyboard` close-on-accept option), and adds Xbox controller navigation and pointer support in Cog (`evdev` + `uinput`, `72-whale-uinput.rules`).
+
 [Version 0.0.13.3a](CHANGELOG.md#v00133a) adds the optional HTTPS LAN proxy for Portainer (`opt/portainer-lan-proxy/`) with local CA and Cockpit integration, fixes Xbox controller detection, battery display and `B`-button close in the floating desktop menu (`Ctrl+Alt+M`), and builds on `0.0.13.3` QoS hardening.
 
 The current `refactor/stability` branch adds exclusive ownership of the physical EGLFS output, recovery after startup, cleanup of XFCE and `labwc` descendants, and controller capture policies for each session. Controller discovery skips unrelated devices through sysfs. In the NUC test without an accessible Xbox controller, the 95th-percentile scan time fell from 52.052 ms to 1.686 ms. See the [supervisor guide](docs/SUPERVISOR.md) for the test conditions and [native login guide](docs/NATIVE_LOGIN.md) for setup and recovery.

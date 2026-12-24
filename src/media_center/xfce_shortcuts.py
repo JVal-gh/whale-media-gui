@@ -13,7 +13,7 @@ from .input.controller import Controller
 from .input.desktop import DesktopInput
 from .input.desktop_hotkey import DesktopHotkey
 from .services.identity import xbox_battery
-from .services.query import AsyncQuery
+from .services.query import BackgroundQuery
 from .ui.return_hint import DesktopReturnHint
 from .ui.shortcut_menu import ExternalTextSender, ShortcutMenu
 
@@ -37,7 +37,7 @@ def main(logout_command: str, mode: str) -> int:
     controller = Controller(app, capture_allowed=take_controller_permission(os.environ))
     controller_connected = False
     controller_battery: int | None = None
-    battery_query = AsyncQuery(app)
+    battery_query = BackgroundQuery(app)
     battery_timer = QTimer(app)
     battery_timer.setInterval(60000)
     logout = QProcess(app)
@@ -52,13 +52,13 @@ def main(logout_command: str, mode: str) -> int:
         if controller_connected:
             battery_query.request(xbox_battery)
 
-    battery_query.finished.connect(set_battery)
+    battery_query.ready.connect(set_battery)
     battery_timer.timeout.connect(poll_battery)
 
     def show_menu():
         if logout.state() != QProcess.ProcessState.NotRunning:
             return
-        if menu.isVisible():
+        if menu.is_open():
             return
         if controller.desktop is not None:
             controller.desktop.release_buttons()
@@ -83,7 +83,7 @@ def main(logout_command: str, mode: str) -> int:
         hotkey.set_escape_active(True)
 
     def show_logout_error():
-        if not menu.isVisible():
+        if not menu.is_open():
             show_menu()
         menu.title.setText("No se pudo cerrar XFCE.")
         if language.language == "en":
@@ -113,6 +113,8 @@ def main(logout_command: str, mode: str) -> int:
             controller_battery = None
             hint.gamepad_available = True
             hint.set_input(True)
+            if not hint.isVisible() and not menu.isVisible():
+                hint.reveal()
             battery_query.request(xbox_battery, replace=True)
 
         def controller_unavailable_cb(_message):
@@ -155,6 +157,7 @@ def main(logout_command: str, mode: str) -> int:
     if not hint.keyboard_available:
         print("Could not register Ctrl+Alt+M in the XFCE session", file=sys.stderr)
     hint.reveal(expanded=True)
+    QTimer.singleShot(1500, lambda: hint.raise_() if hint.isVisible() else None)
     try:
         return app.exec()
     finally:

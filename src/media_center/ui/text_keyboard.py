@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, Q
 import re
 from .controller_symbols import keyboard_shortcuts, button_icon
 from .accent import themed_stylesheet
+from .keyboard_backend import KeyboardBackend
 
 
 class TextKeyboard(QWidget):
@@ -61,12 +62,49 @@ class TextKeyboard(QWidget):
         layout.addLayout(legend)
         self.keys = []
         self.rows = []
-        self.row = self.column = 0
-        self.upper = False
-        self.symbols = False
-        self.symbol_page = 0
+        self.backend = KeyboardBackend()
         self.rebuild()
         self.text.returnPressed.connect(lambda: self.accepted.emit(self.text.text()))
+
+    @property
+    def upper(self):
+        return self.backend.upper
+
+    @upper.setter
+    def upper(self, value):
+        self.backend.upper = bool(value)
+
+    @property
+    def symbols(self):
+        return self.backend.symbols
+
+    @symbols.setter
+    def symbols(self, value):
+        self.backend.symbols = bool(value)
+
+    @property
+    def symbol_page(self):
+        return self.backend.symbol_page
+
+    @symbol_page.setter
+    def symbol_page(self, value):
+        self.backend.symbol_page = int(value)
+
+    @property
+    def row(self):
+        return self.backend.row
+
+    @row.setter
+    def row(self, value):
+        self.backend.row = int(value)
+
+    @property
+    def column(self):
+        return self.backend.column
+
+    @column.setter
+    def column(self, value):
+        self.backend.column = int(value)
 
     def rebuild(self):
         for button in self.keys:
@@ -75,43 +113,18 @@ class TextKeyboard(QWidget):
             button.deleteLater()
         self.keys = []
         self.rows = []
-        if self.symbols:
-            lines = (["@#$%&^~€£¥¢", "\\|_áéíóúñü", "ÁÉÍÓÚÑÜ+-*/", "()[]{}<>="]
-                     if self.symbol_page == 1 else
-                     ["1234567890-", "!¡?¿.,:;…/", "«»'`" + '"' + "()[]{}", "<>+-=*/_%"])
-        else:
-            lines = ["1234567890-", "qwertyuiop/", "asdfghjklñ:", "zxcvbnm,.?!"]
-            if self.upper:
-                lines = [line.upper() for line in lines]
+        self.backend.rebuild()
         self.grid.setSpacing(max(4, round(6*self.scale)))
-        # The final three units form the wider action column.
-        for r, labels in enumerate(lines):
-            row = []
-            for c, label in enumerate(labels):
-                button = self.add_key(label, r, c*2, 1, 2)
-                row.append((button, c*2 + 1))
-            self.rows.append(row)
-        back = self.add_key("Borrar", 0, 22, 1, 3)
-        cancel = self.add_key("Cancelar", 1, 22, 2, 3)
-        accept = self.add_key("Aceptar", 3, 22, 2, 3)
-        for r, button in ((0, back), (1, cancel), (2, cancel), (3, accept)):
-            self.rows[r].append((button, 23.5))
-        controls = (["Letras", "Más" if self.symbol_page == 1 else "Anterior", "Espacio"]
-                    if self.symbols else ["Mayús", "Símbolos", "Espacio"])
-        row = []
-        col = 0
-        for label, span in zip(controls, (4, 4, 14)):
-            button = self.add_key(label, 4, col, 1, span)
-            row.append((button, col + span/2))
-            col += span
-        row.append((accept, 23.5))
-        self.rows.append(row)
-        self.row = min(self.row, len(self.rows)-1)
-        self.column = min(self.column, len(self.rows[self.row])-1)
+        spec_to_button = {}
+        for spec in self.backend.specs:
+            button = self.add_key(spec.key, spec.row, spec.col, spec.row_span, spec.col_span, display=spec.display)
+            spec_to_button[spec] = button
+        for focus_row in self.backend.focus_rows:
+            self.rows.append([(spec_to_button[spec], spec.center_x) for spec in focus_row])
         self.mark()
 
-    def add_key(self, label, row, column, height, width):
-        button = QPushButton("⌫" if label == "Borrar" else label)
+    def add_key(self, label, row, column, height, width, *, display=None):
+        button = QPushButton(("⌫" if label == "Borrar" else label) if display is None else display)
         button.setAccessibleName(label)
         button.setProperty("actionKey", label in ("Borrar", "Cancelar"))
         button.setObjectName("keyboardKey")
@@ -128,9 +141,7 @@ class TextKeyboard(QWidget):
         self.title.setVisible(bool(title) and title.strip().casefold() != "teclado")
         self.text.setText(value)
         self.text.setCursorPosition(len(value))
-        self.row = self.column = 0
-        self.upper = self.symbols = False
-        self.symbol_page = 0
+        self.backend.reset()
         self.rebuild()
         self.text.setFocus()
 
@@ -143,41 +154,24 @@ class TextKeyboard(QWidget):
                 button.style().unpolish(button)
                 button.style().polish(button)
     def move_focus(self, dx, dy):
-        if dy:
-            x = self.rows[self.row][self.column][1]
-            self.row = max(0, min(len(self.rows)-1, self.row + (1 if dy > 0 else -1)))
-            self.column = min(range(len(self.rows[self.row])), key=lambda i: abs(self.rows[self.row][i][1] - x))
-        elif dx:
-            self.column = max(0, min(len(self.rows[self.row])-1, self.column + (1 if dx > 0 else -1)))
+        self.backend.move_focus(dx, dy)
         self.mark()
 
     def activate_focused(self):
         self.rows[self.row][self.column][0].click()
 
     def press_key(self, key):
-        if key == "Aceptar":
+        event = self.backend.press_key(key)
+        if event.kind == "accept":
             self.accepted.emit(self.text.text())
-        elif key == "Cancelar":
+        elif event.kind == "cancel":
             self.cancelled.emit()
-        elif key == "Borrar":
+        elif event.kind == "backspace":
             self.text.backspace()
-        elif key == "Mayús":
-            self.upper = not self.upper
-            self.symbols = False
-            self.symbol_page = 0
+        elif event.kind == "text":
+            self.text.insert(event.text)
+        if event.rebuild:
             self.rebuild()
-        elif key in ("Símbolos", "Letras"):
-            self.symbols = not self.symbols
-            self.symbol_page = 1 if self.symbols else 0
-            self.rebuild()
-        elif key in ("Más", "Anterior"):
-            self.symbol_page = 2 if key == "Más" else 1
-            self.rebuild()
-        else:
-            self.text.insert(" " if key == "Espacio" else key)
-            if self.upper and not self.symbols:
-                self.upper = False
-                self.rebuild()
 
     def eventFilter(self, watched, event):
         if watched is self.text and event.type() == QEvent.Type.KeyPress:

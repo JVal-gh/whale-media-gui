@@ -4,6 +4,7 @@ Desde la raíz en Debian, con las dependencias de [instalación](../dependencies
 
 ```bash
 PYTHONPATH=src python3 tools/test-controller-handoff.py
+PYTHONPATH=src python3 tools/test-kiosk-overlay.py
 PYTHONPATH=src python3 tools/test-tile-catalog.py
 bash tools/test-native-login.sh
 for mode in classic widget quick; do
@@ -173,3 +174,74 @@ Entorno: NUC `media-srv` (`192.168.0.13`, Debian 13), contenedor Docker `portain
 - **Integración con Cockpit (`~/.local/share/cockpit/portainer-link/`):** desplegada con `--install-cockpit-link` (respaldo en `/home/user/whale-portainer-proxy-backup-20261223/cockpit-portainer-link/`), botones visibles directamente en `<header>` (`Descargar CA (.crt)` e `Instalador Windows (.cmd)` servidos desde el mismo origen `:443` de Cockpit mediante rutas relativas `ca.crt` e `install-ca-windows.cmd` para evitar el bloqueo TLS cruzado antes de instalar la CA), selector CSS `details > div` corregido, `panel.js` (`#direct.href` → `:9444/`), `index.html` con huella SHA-256 verificada 100 % coincidente con `tls.crt` (`13:BF:D8:7A:...:20:02`), guía Android/iOS/Windows/Linux/macOS y nota de sesión de 30 días en Portainer; marcador `.managed-by-whale-portainer-proxy` presente para desinstalación segura.
 - **Endpoints de descarga CA y aislamiento:** `curl -fsSI https://192.168.0.13:9444/ca.crt` → `200 OK` (`application/x-x509-ca-cert`, `Content-Disposition: attachment; filename="whale-portainer-ca.crt"`); `curl -fsSI https://192.168.0.13:9444/install-ca-windows.cmd` → `200 OK` (script CRLF autocontenido con `net session` + `certutil -addstore -f Root`); `https://192.168.0.13:9444/certs/ca.key` → `404`.
 - **Persistencia `install.env` y `--reapply`:** validado en el NUC que la instalación guarda `~/.local/share/whale-portainer-proxy/install.env` (`-rw-------`), y que tanto `install.sh --reapply --dry-run` como `install.sh --reapply` en vivo se completan sin `sudo`, pasan `nginx -t` y dejan `whale-portainer-proxy.service` activo.
+
+## Validación del menú flotante XFCE, backend de teclado unificado y Cog
+
+1. **Pruebas automatizadas (en el NUC o entorno Debian con PySide6 y `evdev`):**
+   ```bash
+   PYTHONPATH=src python3 tools/test-kiosk-overlay.py
+   PYTHONPATH=src python3 tools/test-controller-handoff.py
+   for mode in classic widget quick; do
+       PYTHONPATH=src python3 tools/test-ui-stability.py "$mode" || break
+   done
+   ```
+   - `test-kiosk-overlay.py` valida `KeyboardBackend` (layout, movimiento 2D por centro `x`, capas `Mayús`/símbolos/tildes, `Aceptar`/`Cancelar`/`Borrar`), `--close-on-accept` y `wpe_kiosk_launch(..., keyboard_close_on_accept=True)`.
+   - `test-controller-handoff.py` incluye la regresión `test_xfce_shortcuts_imports_and_uses_background_query` para evitar que vuelva a fallar el arranque del overlay XFCE por `ImportError`.
+
+2. **XFCE bajo demanda en VNC `:2` (`--xfce-nested`, perfil aislado):**
+   ```bash
+   DISPLAY=:2 PYTHONPATH=src python3 -m media_center.supervisor --platform xcb --xfce-nested --config config/defaults.toml
+   ```
+   - Al entrar en **Ver escritorio**, confirmar que aparece el aviso inicial del atajo (`DesktopReturnHint`) y que permanece visible sobre `xfwm4`/`xfdesktop` tras contraerse.
+   - Pulsar `Ctrl + Alt + M`: debe abrirse `ShortcutMenu` abajo a la derecha sin bloquear XFCE.
+   - Seleccionar **Abrir teclado**: debe abrirse `FloatingKeyboard` como ventana independiente abajo centrada (ocultando el menú). Comprobar que `Aceptar` envía `Return` sin cerrar el teclado cuando `keyboard/close_on_accept` está en `False`, y que `Cancelar` / `Esc` lo cierra.
+   - Volver a abrir el menú y elegir **Volver a Media Center**: comprobar que ejecuta `xfce4-session-logout --logout --fast`, cierra `Xephyr`/XFCE y el supervisor relanza Whale en el mismo tile sin sesiones anidadas.
+
+3. **WPE/Cog en `labwc` (`kiosk_bar.py`):**
+   - Comprobar en VNC `:2` (y posteriormente en TV a 4K60) que `KioskBar` muestra el aviso del atajo (`Ctrl + Alt + M  ·  Menú`) en la barra superior.
+   - Pulsar `Ctrl + Alt + M` (o enviar `SIGUSR1` a `media_center.ui.kiosk_bar`): `WaylandShortcutMenu` debe abrirse abajo a la derecha con estética equivalente a `ShortcutMenu` (`Media Center` + botones navegables).
+   - Abrir el teclado (`WaylandKeyboard`): debe mostrarse abajo centrado con estética equivalente a `TextKeyboard` (25 columnas, `Aceptar` en azul `#3756e8`, leyenda inferior) e inyectar teclas vía `wtype`.
+   - En **Opciones → Teclado**, probar la casilla **«Cerrar el teclado automáticamente al pulsar Aceptar»** (`keyboard/close_on_accept`): desmarcada (`False`, por defecto) solo envía `Return`; marcada (`True`) añade `--close-on-accept`, envía `Return` y cierra el teclado.
+
+4. **Bloque 2 (mando Xbox en Cog — `evdev` + `evdev.UInput`):**
+   - Regla udev: instalar `packaging/72-whale-uinput.rules` en `/etc/udev/rules.d/` (ya incluido en `install.sh`) y recargar con `udevadm control --reload-rules && udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput` para que el usuario de la sesión local tenga acceso a `/dev/uinput`.
+   - Automatizadas: `PYTHONPATH=src python3 tools/test-kiosk-overlay.py` valida `WaylandControllerBridge` (sticks analógicos siempre activos para cursor/scroll, navegación D-pad + `A`/`B` en menú y teclado sin clicar la web, `View`/`Menu` para `BackSpace`/`Aceptar`, `LB`/`RB` para `Shift+Tab`/`Tab`, `BTN_THUMBL` para clic izquierdo con teclado abierto), `build_wtype_command` y el aislamiento de `WHALE_CONTROLLER_POLICY` solo para `kiosk_bar`.
+   - Física en TV (`labwc` + `cog` + mando Xbox): comprobar que al abrir Cog el aviso cambia a `View + Menu  /  Ctrl + Alt + M`, que el stick izquierdo mueve el puntero y el derecho hace scroll incluso con el teclado abierto, que `View + Menu` abre el menú flotante, que el D-pad + `A`/`B` navegan el menú y el teclado, y que al volver a Whale el mando se recupera limpiamente sin teclas pegadas.
+
+### Resultados de pruebas automatizadas y visuales en TigerVNC `:2` (24/12/2026)
+
+Ejecutadas en `media-srv` sobre copia aislada `/tmp/whale-validate-kiosk` (sin tocar `~/whale-native/src` ni la sesión activa en `tty3`):
+
+- `tools/test-controller-handoff.py`: **39/39 OK** (1,499 s).
+- `tools/test-kiosk-overlay.py`: **13/13 OK** (0,007 s). Se corrigió `test_navigation_and_actions` para invocar `backend.move_focus(0, 1)` dos veces en lugar de `move_focus(0, 2)`, ya que `KeyboardBackend.move_focus` normaliza `dy` a `±1`.
+- `tools/test-ui-stability.py` (`QT_QPA_PLATFORM=offscreen`, `QT_QUICK_BACKEND=software`): **`classic OK`**, **`widget OK`**, **`quick OK`**.
+- **XFCE overlay en TigerVNC `:2` (`1920x1080`, `xcb`):**
+  - `DesktopReturnHint` expandido (`Ctrl + Alt + M  ·  Volver al Media Center`, `(1545, 520, 350, 38)`) y contraído (`Ctrl + Alt + M`, `(1757, 1025, 146, 38)`).
+  - `ShortcutMenu` abierto abajo a la derecha (`(1579, 907, 320, 152)`).
+  - `FloatingKeyboard` independiente abierto abajo centrado (`(172, 745, 1574, 310)`) con `ShortcutMenu` oculto.
+  - `Aceptar` con `keyboard/close_on_accept=False` envía `Return` y mantiene abierto el teclado; con `True` envía `Return` y lo cierra; `Cancelar` cierra el teclado y el menú.
+- **Cog / `kiosk_bar.py` en TigerVNC `:2` (`1920x1080`, GTK3 + stub `GtkLayerShell`):**
+  - `KioskBar` muestra `WHALE · Portainer`, `Ctrl + Alt + M · Menú` y `✕ Volver a Whale`.
+  - `WaylandShortcutMenu` y `WaylandKeyboard` (1614×384) replican la estética de Qt (25 columnas, `Aceptar` en `#3756e8`, leyenda inferior).
+  - `Aceptar` con `close_on_accept=False` inyecta `Return` y permanece visible; con `True` inyecta `Return` y se oculta; `Cancelar` oculta el teclado; `q` y `Borrar` inyectan las teclas esperadas.
+
+Queda pendiente únicamente el despliegue a `~/whale-native/src` y la verificación en compositores reales (`xfwm4` y `labwc` en TV).
+
+### Resultados de pruebas del bloque 2 en `media-srv` (24/12/2026)
+
+Ejecutadas en copia aislada `/tmp/whale-validate-kiosk` (sin tocar la sesión activa en `tty3`):
+
+- `tools/test-kiosk-overlay.py`: **17/17 OK** (0,013 s).
+- `tools/test-controller-handoff.py`: **39/39 OK** (2,058 s).
+- `tools/test-ui-stability.py` (`QT_QPA_PLATFORM=offscreen`, `QT_QUICK_BACKEND=software`): **`classic OK`**, **`widget OK`**, **`quick OK`**.
+- `udevadm verify packaging/72-whale-uinput.rules`: **Success: 1, Fail: 0**.
+- Degradación de `UInputPointer` sin acceso a `/dev/uinput` (`0600 root:root`): detectado y corregido que `evdev.UInput(...)` lanza `evdev.uinput.UInputError` (no `OSError`); tras el parche en `input/wayland_controller.py`, el puente degrada limpiamente (`uinput_available: False`, `bridge_graceful_ok`).
+
+- **Despliegue en `/home/user/whale-native/src` y `uinput` activo (24/12/2026):**
+  - Respaldo previo: `/home/user/whale-kiosk-menu-backup-20261224-0945`.
+  - Instalados los 11 archivos modificados/nuevos en `/home/user/whale-native/src/media_center/` (`user:user`, `0644`).
+  - Instalada `/etc/udev/rules.d/72-whale-uinput.rules`, cargado el módulo `uinput` (`modprobe uinput`) y persistido en `/etc/modules-load.d/whale-uinput.conf`; ACL verificada: `user:user:rw-` en `/dev/uinput`.
+  - Pruebas ejecutadas **como `user`** contra `/home/user/whale-native/src`: `test-kiosk-overlay.py` **17/17 OK**, `test-controller-handoff.py` **39/39 OK**, y `UInputPointer().available == True`.
+  - `xfce_shortcuts.py` y `kiosk_bar.py` se cargan en cada apertura; `MainWindow` (nuevo tile **Teclado**) y `supervisor.py` se aplicarán al reiniciar Whale/el supervisor en `tty3`.
+
+Queda pendiente únicamente la prueba física con el mando Xbox real en `labwc` + `cog` y en XFCE en la TV.

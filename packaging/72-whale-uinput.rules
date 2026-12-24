@@ -1,0 +1,2 @@
+# Grant the active local seat user access to /dev/uinput for Whale's Wayland virtual pointer.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

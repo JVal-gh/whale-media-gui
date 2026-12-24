@@ -1320,9 +1320,11 @@ class ThemeOptionsDialog(QDialog):
         self.failsafe_option.clicked.connect(lambda: self.activate_option(7))
         self.screen_sleep_option = MediaCard("☽", "Pantalla", "Apagado automático de pantalla")
         self.screen_sleep_option.clicked.connect(lambda: self.activate_option(8))
+        self.keyboard_option = MediaCard("⌨", "Teclado", "Comportamiento del teclado en pantalla")
+        self.keyboard_option.clicked.connect(lambda: self.activate_option(9))
         self.option_tiles = [self.themes_option, self.controller_option, self.storage_option, self.mapping_option,
                              self.volume_option, self.language_option, self.about_option, self.failsafe_option,
-                             self.screen_sleep_option]
+                             self.screen_sleep_option, self.keyboard_option]
         self.mapping_option.clicked.connect(lambda: self.activate_option(3))
         self.themes_option.clicked.connect(lambda: self.activate_option(0))
         self.controller_option.clicked.connect(lambda: self.activate_option(1))
@@ -1419,6 +1421,23 @@ class ThemeOptionsDialog(QDialog):
         screen_sleep_layout.addWidget(self.screen_drm_reset_check, 0, Qt.AlignmentFlag.AlignLeft)
         self._screen_sleep_focus_drm = False
         self.pages.addWidget(self.screen_sleep_page)
+        self.keyboard_page = QWidget()
+        keyboard_layout = QVBoxLayout(self.keyboard_page)
+        keyboard_layout.setContentsMargins(0, 0, 0, 0)
+        keyboard_layout.setSpacing(14)
+        keyboard_title = QLabel("Teclado")
+        keyboard_title.setObjectName("title")
+        keyboard_layout.addWidget(keyboard_title)
+        keyboard_layout.addWidget(QLabel("Configura el comportamiento del teclado en pantalla"))
+        self.keyboard_close_on_accept_check = QCheckBox("Cerrar el teclado automáticamente al pulsar Aceptar")
+        self.keyboard_close_on_accept_check.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.keyboard_close_on_accept_check.setChecked(
+            QSettings("MediaCenter", "MediaCenterUI").value("keyboard/close_on_accept", False, type=bool)
+        )
+        self.keyboard_close_on_accept_check.clicked.connect(self.toggle_keyboard_close_on_accept)
+        keyboard_layout.addWidget(self.keyboard_close_on_accept_check, 0, Qt.AlignmentFlag.AlignLeft)
+        keyboard_layout.addStretch(1)
+        self.pages.addWidget(self.keyboard_page)
         self.interface_page = QWidget()
         interface_layout = QVBoxLayout(self.interface_page)
         interface_layout.setContentsMargins(0, 0, 0, 0)
@@ -1870,6 +1889,9 @@ class ThemeOptionsDialog(QDialog):
                 max(0, min(len(SCREEN_SLEEP_OPTIONS) - 1, row + delta))
             )
             return
+        if self.pages.currentWidget() is self.keyboard_page:
+            self._focus_keyboard_page()
+            return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.move_focus(dx, dy)
             return
@@ -1937,6 +1959,10 @@ class ThemeOptionsDialog(QDialog):
                 return
             self.apply_screen_sleep()
             return
+        if self.pages.currentWidget() is self.keyboard_page:
+            self.keyboard_close_on_accept_check.toggle()
+            self.toggle_keyboard_close_on_accept(self.keyboard_close_on_accept_check.isChecked())
+            return
         if self.pages.currentWidget() is self.background_page:
             self.background_page.activate()
             return
@@ -1996,6 +2022,12 @@ class ThemeOptionsDialog(QDialog):
             self._screen_sleep_focus_drm = False
             self.pages.setCurrentWidget(self.screen_sleep_page)
             self._focus_screen_sleep()
+        elif index == 9:
+            self.keyboard_close_on_accept_check.setChecked(
+                QSettings("MediaCenter", "MediaCenterUI").value("keyboard/close_on_accept", False, type=bool)
+            )
+            self.pages.setCurrentWidget(self.keyboard_page)
+            self._focus_keyboard_page()
 
     def _focus_option(self) -> None:
         for index, tile in enumerate(self.option_tiles):
@@ -2018,7 +2050,7 @@ class ThemeOptionsDialog(QDialog):
         if self.pages.currentWidget() is self.interface_page:
             self.pages.setCurrentWidget(self.options_page)
             return
-        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.screen_sleep_page, self.about_page):
+        if self.pages.currentWidget() in (self.theme_page, self.storage_page, self.mapping_page, self.background_page, self.language_page, self.screen_sleep_page, self.keyboard_page, self.about_page):
             self.pages.setCurrentWidget(self.options_page)
         else:
             self.close()
@@ -2061,6 +2093,19 @@ class ThemeOptionsDialog(QDialog):
         settings.sync()
         self.interface_index = len(self.interface_tiles) + 2
         self._focus_interface()
+
+    def _focus_keyboard_page(self):
+        self.keyboard_close_on_accept_check.setProperty("chosen", True)
+        self.keyboard_close_on_accept_check.style().unpolish(self.keyboard_close_on_accept_check)
+        self.keyboard_close_on_accept_check.style().polish(self.keyboard_close_on_accept_check)
+        self.keyboard_close_on_accept_check.update()
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def toggle_keyboard_close_on_accept(self, enabled):
+        settings = QSettings("MediaCenter", "MediaCenterUI")
+        settings.setValue("keyboard/close_on_accept", bool(enabled))
+        settings.sync()
+        self._focus_keyboard_page()
 
     def open_interface_choice(self, index):
         if index == len(self.interface_tiles) + 2:
@@ -3079,7 +3124,7 @@ class MainWindow(QMainWindow):
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.move_focus(dx, dy)
             return
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open():
             self.shortcut_menu.move_focus(dx, dy)
             return
         if self.keyboard_overlay is not None and self.keyboard_overlay.isVisible():
@@ -3151,7 +3196,7 @@ class MainWindow(QMainWindow):
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.activate_focused()
             return
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open():
             self.shortcut_menu.activate_focused()
             return
         if self.keyboard_overlay is not None and self.keyboard_overlay.isVisible():
@@ -3394,6 +3439,9 @@ class MainWindow(QMainWindow):
 
         def launch():
             use_labwc = shutil.which("labwc") is not None
+            settings = QSettings("MediaCenter", "MediaCenterUI")
+            overlay_controls = settings.value("kiosk/overlay_controls", True, type=bool)
+            keyboard_close_on_accept = settings.value("keyboard/close_on_accept", False, type=bool)
             command, env = wpe_kiosk_launch(
                 url,
                 title=title,
@@ -3401,6 +3449,8 @@ class MainWindow(QMainWindow):
                 use_labwc=use_labwc,
                 nested=True,
                 scale=self._scale,
+                overlay_controls=overlay_controls,
+                keyboard_close_on_accept=keyboard_close_on_accept,
             )
             return self.service.launch(command, env=env)
 
@@ -3445,7 +3495,7 @@ class MainWindow(QMainWindow):
             self.shortcut_menu.keyboard_opened.connect(lambda: setattr(self.controller, 'keyboard_active', True))
             self.shortcut_menu.keyboard_opened.connect(lambda: self.desktop_hotkey.set_escape_active(True))
             self.shortcut_menu.keyboard_closed.connect(lambda: self.desktop_hotkey.set_escape_active(False))
-        if self.shortcut_menu.isVisible():
+        if self.shortcut_menu.is_open():
             self.shortcut_menu.close_panel()
             return
         self.desktop_hint.hide()
@@ -3472,7 +3522,7 @@ class MainWindow(QMainWindow):
             self.raise_return_hint()
 
     def _close_external_keyboard(self):
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible() and self.shortcut_menu.in_keyboard:
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open() and self.shortcut_menu.in_keyboard:
             self.shortcut_menu.close_panel()
 
     def _controller_text_focus(self, _old, focused):
@@ -3542,7 +3592,7 @@ class MainWindow(QMainWindow):
         self.keyboard_overlay.open(value, title)
 
     def keyboard_controller_action(self, accept):
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible() and self.shortcut_menu.in_keyboard:
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open() and self.shortcut_menu.in_keyboard:
             keyboard = self.shortcut_menu.keyboard
         elif self.keyboard_overlay is not None and self.keyboard_overlay.isVisible():
             keyboard = self.keyboard_overlay.keyboard
@@ -3973,7 +4023,7 @@ class MainWindow(QMainWindow):
 
     def return_from_desktop(self) -> None:
         self.resume_visuals()
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open():
             self.shortcut_menu.close_panel()
         self.kiosk_process = None
         self.desktop_hotkey.stop()
@@ -4446,7 +4496,7 @@ class MainWindow(QMainWindow):
         if self.system_settings is not None and self.system_settings.isVisible():
             self.system_settings.go_back()
             return
-        if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+        if self.shortcut_menu is not None and self.shortcut_menu.is_open():
             self.shortcut_menu.close_panel()
             return
         if self.keyboard_overlay is not None and self.keyboard_overlay.isVisible():
@@ -4533,7 +4583,7 @@ class MainWindow(QMainWindow):
         own_window = active is self or (active is not None and self.isAncestorOf(active))
         own_popup = popup is not None and self.isAncestorOf(popup)
         if self.controller.desktop is not None:
-            if self.shortcut_menu is not None and self.shortcut_menu.isVisible():
+            if self.shortcut_menu is not None and self.shortcut_menu.is_open():
                 return
             if not (own_window or own_popup) or not self.isVisible():
                 self.desktop_seen_external = True

@@ -103,6 +103,8 @@ class DesktopReturnHint(ReturnHint):
             self.animation.start()
         else:
             self.setGeometry(target)
+        if self.isVisible():
+            self.raise_()
 
     def hideEvent(self, event):
         self.timer.stop()

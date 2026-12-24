@@ -93,8 +93,10 @@ systemctl --user daemon-reload
 systemctl --user start obex.service
 # logind grants access only in an active seat. Never grant the input group.
 sudo install -o root -g root -m 644 packaging/70-whale-xbox.rules /etc/udev/rules.d/
+sudo install -o root -g root -m 644 packaging/72-whale-uinput.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 sudo udevadm trigger --action=change --subsystem-match=input --property-match=ID_INPUT_JOYSTICK=1
+sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput
 sudo udevadm settle --timeout=15
 command -v blueman-manager >/dev/null || fail "No se encuentra Blueman."
 

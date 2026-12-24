@@ -142,6 +142,8 @@ def _write_labwc_session(
     accent: str,
     scale: float | None = None,
     overlay_controls: bool = True,
+    keyboard_close_on_accept: bool = False,
+    controller_policy: str = "disabled",
 ) -> Path:
     rc_path = labwc_dir / "rc.xml"
     rc_path.write_text(_labwc_rc_xml(scale or 1.0, overlay_controls=overlay_controls), encoding="utf-8")
@@ -150,6 +152,7 @@ def _write_labwc_session(
     bar_cmd = [
         "env",
         "GDK_BACKEND=wayland",
+        f"WHALE_CONTROLLER_POLICY={controller_policy}",
         f"PYTHONPATH={src_root}",
         sys.executable or "/usr/bin/python3",
         "-m",
@@ -160,6 +163,7 @@ def _write_labwc_session(
         accent or "#88a9ff",
         *(["--scale", f"{scale:g}"] if scale else []),
         *([] if overlay_controls else ["--no-menu"]),
+        *(["--close-on-accept"] if keyboard_close_on_accept else []),
         "--exit-cmd",
         f"{labwc_bin} --exit",
     ]
@@ -201,6 +205,8 @@ def wpe_kiosk_launch(
     create_dirs: bool = True,
     scale: float | None = None,
     overlay_controls: bool = True,
+    keyboard_close_on_accept: bool = False,
+    controller_policy: str | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Build the WPE/Cog launch command under labwc (with Whale's Wayland bar and SQLite cookies)."""
     if not is_valid_http_url(url):
@@ -239,6 +245,7 @@ def wpe_kiosk_launch(
 
     if use_labwc:
         if create_dirs:
+            bar_policy = "disabled" if nested else ("enabled" if controller_policy == "enabled" else "disabled")
             session_script = _write_labwc_session(
                 labwc_dir,
                 cog_command=cog_command,
@@ -247,6 +254,8 @@ def wpe_kiosk_launch(
                 accent=accent,
                 scale=scale,
                 overlay_controls=overlay_controls,
+                keyboard_close_on_accept=keyboard_close_on_accept,
+                controller_policy=bar_policy,
             )
         else:
             session_script = labwc_dir / "session.sh"

@@ -8,4 +8,4 @@
 - Usa el [mapa de dependencias y flujos](DEPENDENCIAS-Y-FLUJOS.md) para localizar los archivos y pruebas del cambio.
 - Consulta según la tarea [arquitectura](docs/ARCHITECTURE.md), [decisiones](docs/DECISIONS.md), [hoja de ruta](docs/ROADMAP.md) o [pruebas](docs/TESTING.md).
 - Para ahorrar tokens, lee los fragmentos relevantes, aplica parches puntuales y revisa el diff para comprobar que solo contiene los cambios previstos. Amplía el contexto cuando sea necesario para editar con seguridad.
-- Para acceder al NUC desde la raíz del repositorio, usa `ssh -F .local/nuc-ssh.conf nuc`. Git ignora la configuración SSH local.
+- Para acceder al NUC desde la raíz del repositorio, usa `ssh -F .local/nuc-ssh.conf nuc`. Git ignora la configuración SSH local. Ese acceso tiene permiso `sudo` para realizar cualquier tarea.

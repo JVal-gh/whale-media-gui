@@ -790,6 +790,12 @@ class SupervisorTests(unittest.TestCase):
             ):
                 self.assertNotIn(key, env)
 
+    def test_xfce_shortcuts_imports_and_uses_background_query(self):
+        from media_center import xfce_shortcuts
+        from media_center.services.query import BackgroundQuery
+
+        self.assertIs(xfce_shortcuts.BackgroundQuery, BackgroundQuery)
+
 
 if __name__ == "__main__":
     unittest.main()

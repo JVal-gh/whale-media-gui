@@ -568,11 +568,31 @@ def _read_kiosk_overlay_controls() -> bool:
     return True
 
 
+def _read_keyboard_close_on_accept() -> bool:
+    """Read keyboard/close_on_accept from QSettings INI (default False)."""
+    config_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    ini_path = config_root / "MediaCenter" / "MediaCenterUI.conf"
+    if not ini_path.is_file():
+        return False
+    parser = configparser.RawConfigParser()
+    try:
+        parser.read(ini_path, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return False
+    if parser.has_option("keyboard", "close_on_accept"):
+        raw = parser.get("keyboard", "close_on_accept").strip().lower()
+        return raw in ("1", "true", "yes", "on")
+    return False
+
+
 def run_web_kiosk(url: str, *, title: str = "Web", accent: str = "#88a9ff") -> int:
     overlay_controls = _read_kiosk_overlay_controls()
+    keyboard_close_on_accept = _read_keyboard_close_on_accept()
     command, env = wpe_kiosk_launch(
         url, title=title, accent=accent, use_labwc=True, nested=False,
         overlay_controls=overlay_controls,
+        keyboard_close_on_accept=keyboard_close_on_accept,
+        controller_policy=controller_policy(os.environ),
     )
     return supervise_session(command, "WPE/Cog on labwc", env=env)
 

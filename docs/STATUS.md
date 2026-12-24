@@ -1,19 +1,22 @@
 # Estado de continuidad
 
-## Seguimiento de tareas
-
 Actualiza esta tabla al iniciar, cerrar, bloquear o descartar una tarea. Cada agente registra solo su propio trabajo o una asignación confirmada.
 
-| Tarea | Agente | Estado | Nota |
-|---|---|---|---|
-| Validar en TV recuperación HDMI 2.0 (hotplug DRM) en EGLFS | Gemini/Antigravity | planned | `drm_hotplug.py`, `supervisor.py` y `__main__.py` ya implementados y desplegados (`/home/user/whale-drm-hotplug-backup-20261223-0800/`). Pendiente prueba física apagando y encendiendo la TV tras recargar el supervisor. |
-| Moonlight · Medir apertura y retorno en TV | Gemini/Antigravity | planned | Con el supervisor y portales GTK/Desktop ya desplegados (sin retardo D-Bus en headless), cronometrar desde activar el tile hasta el primer fotograma visible de Moonlight. Cerrar Moonlight, comprobar el retorno a Whale, el foco por ID y la primera pulsación del mando. Registrar tiempo, resultado y posibles timeouts de Settings/FileChooser en TESTING.md. |
-| Validar en TV cursor oculto y desplegable del engranaje (Reiniciar/Apagar) | Gemini/Antigravity | planned | Tras recargar Whale en EGLFS (`~/whale-native/src`), comprobar en la TV que no aparece el cursor del ratón en Whale (ni al mover el Rii) y que el desplegable de `⚙` muestra `×`, `⇥`, `↻` y `⏻` sin mover márgenes, con navegación teclado/mando y diálogo de confirmación en `carousel` y `classic`. |
-| Validar en TV WPE/Cog en labwc (4K60 y entrada) | Gemini/Antigravity | planned | WPE/Cog + `labwc` + `kiosk_bar` ya desplegados y validados en VNC `:2` (1080p y 4K). Pendiente prueba física en TV a 4K60 y navegación/entrada real. |
-| 0.0.13 · Medir `x` de la cinta QML en EGLFS durante la suspensión | Sin asignar | planned | Repetir la medición directa de `x` (5 ciclos, dos posiciones previas, muestreo suspendido, posición final, tile por ID y primera pulsación) con backend acelerado en EGLFS/iGPU, con [bench-0013-qml-motion.py](../tools/bench-0013-qml-motion.py) adaptado a `eglfs`. La prueba previa de Gemini solo contó `frameSwapped`. Requiere autorización específica (sesión física y TV). |
-| Validación física de 0.0.11.3 en TV y NUC | Gemini/Antigravity | wip | Pendiente completar LightDM real (parcialmente validado en `vt7` el 23/12/2026), 0.0.12 4K60/entrada y `/home/user/run-eglfs-qml-check.sh`. |
-| Silent Boot | Codex | wip | Revisados getty, PAM y Bash. Preparado el [ensayo físico de autologin y login manual](NATIVE_LOGIN.md#ensayo-físico-de-silent-boot). Pendiente de autorización para observar la TV, reiniciar y cerrar la sesión de prueba. |
+| Tarea | Tipo | Agente | Estado | Nota |
+|---|---|---|---|---|
+| Crash menú flotante XFCE (`AsyncQuery` → `BackgroundQuery`) | bugfix | Gemini/Antigravity | done | Corregido `ImportError` en `xfce_shortcuts.py`, `raise_()` en `return_hint.py` y test en `tools/test-controller-handoff.py`. |
+| Bloque 1: teclado unificado y menú/teclado flotante (Qt y Wayland/Cog) | development | Gemini/Antigravity | done | `ui/keyboard_backend.py`, `TextKeyboard`, `FloatingKeyboard`, `kiosk_bar.py` y opción **Teclado** (`keyboard/close_on_accept`, defecto `False`). |
+| Bloque 2: mando Xbox en Cog (`evdev` + `UInput`) | development | Gemini/Antigravity | done | `input/wayland_controller.py`, `kiosk_bar.py`, `WHALE_CONTROLLER_POLICY`, `72-whale-uinput.rules` en `install.sh` y tests en `test-kiosk-overlay.py`. |
+| Validar bloque 2 (mando Xbox en Cog con `uinput`) | testing | Gemini/Antigravity | planned | Desplegado en `~/whale-native/src` (respaldo `whale-kiosk-menu-backup-20261224-0945`), `uinput` activo. OK: 17/17 overlay, 39/39 handoff. Pendiente mando real en TV. |
+| Validar menú flotante XFCE, teclado unificado y menú/teclado Cog | testing | Gemini/Antigravity | done | Validado en `media-srv` (39/39 + 13/13 + `test-ui-stability.py`) y VNC `:2` (`1920x1080`). Pendiente despliegue en `~/whale-native/src` y prueba en TV (`xfwm4`/`labwc`). |
+| Validar en TV recuperación HDMI 2.0 (hotplug DRM) en EGLFS | testing | Gemini/Antigravity | planned | Desplegado (`whale-drm-hotplug-backup-20261223-0800/`). Pendiente apagar/encender TV tras recargar el supervisor. |
+| Moonlight · Medir apertura y retorno en TV | testing | Gemini/Antigravity | planned | Cronometrar apertura hasta primer fotograma, cierre, retorno, foco por ID y primera pulsación; registrar en `TESTING.md`. |
+| Validar en TV cursor oculto y desplegable de `⚙` (Reiniciar/Apagar) | testing | Gemini/Antigravity | planned | Comprobar cursor oculto y menú (`×`, `⇥`, `↻`, `⏻`) con teclado/mando y confirmación en `carousel` y `classic`. |
+| Validar en TV WPE/Cog en `labwc` (4K60 y entrada) | testing | Gemini/Antigravity | planned | Validado en VNC `:2` (1080p y 4K). Pendiente prueba física en TV a 4K60. |
+| 0.0.13 · Medir `x` de la cinta QML en EGLFS durante suspensión | testing | sin asignar | planned | Repetir medición directa de `x` (5 ciclos, foco y primera pulsación) con [bench-0013-qml-motion.py](../tools/bench-0013-qml-motion.py) en `eglfs`. Requiere autorización física en TV. |
+| Validación física de 0.0.11.3 en TV y NUC | testing | Gemini/Antigravity | wip | Pendiente LightDM real (parcial en `vt7`, 23/12/2026), 0.0.12 4K60/entrada y `/home/user/run-eglfs-qml-check.sh`. |
+| Silent Boot | system | Codex | wip | Revisados getty, PAM y Bash. Preparado [ensayo físico](NATIVE_LOGIN.md#ensayo-físico-de-silent-boot); pendiente autorización en TV/reinicio. |
 
 ## Estado actual
 
-Rama `refactor/stability` en `v0.0.13.3a`. Queda pendiente la validación física en TV y NUC de las tareas anteriores.
+Rama `refactor/stability` en `v0.0.13.4`. Pendiente validación física en TV y NUC.

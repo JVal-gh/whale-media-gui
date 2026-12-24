@@ -1,5 +1,25 @@
 # Changelog / Historial
 
+## v0.0.13.4
+
+### English
+
+- Fix floating desktop menu crash (`AsyncQuery` / `.finished` → `BackgroundQuery` / `.ready`) in `src/media_center/xfce_shortcuts.py`, call `raise_()` in `src/media_center/ui/return_hint.py`, and add a regression test in `tools/test-controller-handoff.py` (**39/39 OK**).
+- Add unified, toolkit-agnostic keyboard backend `src/media_center/ui/keyboard_backend.py` (`KeyboardBackend`), adapt `TextKeyboard` and decouple `FloatingKeyboard` from `ShortcutMenu`, and redesign `kiosk_bar.py` (`KioskBar` top hint, `WaylandShortcutMenu`, `WaylandKeyboard`). Add the **Keyboard** option (`keyboard/close_on_accept`, default `False`).
+- Add Xbox controller bridge for Wayland/Cog (`src/media_center/input/wayland_controller.py` with `evdev` + `UInputPointer`), scope `WHALE_CONTROLLER_POLICY` to `kiosk_bar` in `services/kiosk.py` and `supervisor.py`, install `packaging/72-whale-uinput.rules` from `install.sh`, and expand `tools/test-kiosk-overlay.py` (**17/17 OK**).
+- Simplify `docs/STATUS.md` with a new `Tipo` column (`bugfix`, `development`, `testing`, `system`) and update `README.md`, `README.es.md`, `DEPENDENCIAS-Y-FLUJOS.md`, and `docs/TESTING.md`.
+
+Pending physical validation on TV: Xbox controller in `labwc` + `cog` with `uinput`, HDMI 2.0 hotplug recovery, hidden cursor and gear dropdown, Moonlight open/return timing, WPE/Cog at 4K60, QML `x` measurement on EGLFS, and Silent Boot.
+
+### Español
+
+- Corrige el crash del menú flotante de escritorio (`AsyncQuery` / `.finished` → `BackgroundQuery` / `.ready`) en `src/media_center/xfce_shortcuts.py`, añade `raise_()` en `src/media_center/ui/return_hint.py` y una prueba de regresión en `tools/test-controller-handoff.py` (**39/39 OK**).
+- Añade el backend de teclado unificado y agnóstico del motor gráfico `src/media_center/ui/keyboard_backend.py` (`KeyboardBackend`), adapta `TextKeyboard`, desacopla `FloatingKeyboard` de `ShortcutMenu` y rediseña `kiosk_bar.py` (aviso superior `KioskBar`, `WaylandShortcutMenu` y `WaylandKeyboard`). Añade la opción **Teclado** (`keyboard/close_on_accept`, por defecto `False`).
+- Añade el puente de mando Xbox para Wayland/Cog (`src/media_center/input/wayland_controller.py` con `evdev` + `UInputPointer`), acota `WHALE_CONTROLLER_POLICY` solo a `kiosk_bar` en `services/kiosk.py` y `supervisor.py`, instala `packaging/72-whale-uinput.rules` desde `install.sh` y amplía `tools/test-kiosk-overlay.py` (**17/17 OK**).
+- Simplifica `docs/STATUS.md` añadiendo la columna `Tipo` (`bugfix`, `development`, `testing`, `system`) y actualiza `README.md`, `README.es.md`, `DEPENDENCIAS-Y-FLUJOS.md` y `docs/TESTING.md`.
+
+Pendiente de validación física en TV: mando Xbox en `labwc` + `cog` con `uinput`, recuperación hotplug HDMI 2.0, cursor oculto y desplegable de `⚙`, tiempos de apertura/retorno de Moonlight, WPE/Cog a 4K60, medición de `x` en EGLFS y Silent Boot.
+
 ## v0.0.13.3a
 
 ### English
