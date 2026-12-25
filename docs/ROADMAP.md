@@ -1,6 +1,6 @@
 # Hoja de ruta
 
-Actualizado a `v0.0.14` (rama `refactor/stability`). Los números futuros son orientativos. Consulta [STATUS](STATUS.md) antes de elegir un bloque.
+Actualizado a `v0.0.14.2` (rama `refactor/stability`). Los números futuros son orientativos. Consulta [STATUS](STATUS.md) antes de elegir un bloque.
 
 ## P0 · Validación física en TV y NUC (`0.0.11.3` – `0.0.13.4`)
 
@@ -18,7 +18,8 @@ El código de los bloques `0.0.11.3` a `0.0.13.4` está implementado y validado 
 | Objetivo | Alcance |
 |---|---|
 | 0.0.14 · Motor QML único, modularización y escalado (completado) | **M1–M3 y M5 completados (`v0.0.14`):** `services/tile_catalog.py`, `ui/widgets.py`, `ui/dialogs/`, `x11.py`, contrato `WhaleController` + `TileListModel`, vistas `CarouselView.qml` y `ClassicGridView.qml` (vistas QWidget duplicadas retiradas, respaldo `QT_QUICK_BACKEND=software`), `ThemeMetrics.qml` + `responsive.py` (`720p`–`2160p`), `ui/system_layer.py`, paquetes QML base en `install.sh`/`dependencies.md` y regresión en VNC `:2` (`720p`–`2160p`). `QMainWindow` + `QQuickWidget` se conserva de forma transitoria para los diálogos de sistema hasta `0.0.14.1`. |
-| 0.0.14.1 · `QQuickWindow` puro y overlays QML | Tras validar `0.0.14` y las mediciones de `0.0.13` en TV, portar fondo/partículas (`QQuickPaintedItem`), cortina de Silent Handoff y los diálogos del sistema (`ThemeOptions`, `TileManager`, `Bluetooth`, `IconPicker`, `TextKeyboard`, `PowerConfirmation`, `Resync`) a overlays QML sobre `QQuickWindow` puro, retirando `QtWidgets` de la ventana principal. |
+| 0.0.14.1 · `QQuickWindow` puro y overlays QML (completado) | **Completado (`v0.0.14.1`):** portados fondo/partículas (`WhaleBackgroundItem`, `BackgroundLayer.qml`), cortina de Silent Handoff y todos los overlays de sistema (`ThemeOptions`, `TileManager`, `Bluetooth`, `IconPicker`, `TextKeyboard`, `PowerConfirmation`, `Resync`) a QML puro sobre `QuickWindow` (`QGuiApplication`), sin cargar `QtWidgets`/`QtQuickWidgets` en el arranque por defecto (`--legacy-window` conserva `MainWindow` temporalmente). |
+| 0.0.14.2 · Estabilización QML, zoom Cog, escala Moonlight y partículas (completado) | **Completado (`v0.0.14.2`):** fix de deadlock GIL OpenGL (`QSG_RENDER_LOOP=basic`), foco con teclado físico en Wayland (`kiosk_bar.py`), widget del mando abajo a la derecha, carrusel centrado verticalmente, animaciones y acento dinámico en `⚙`, selector continuo 24×17 RGB/HEX, `launch_volume_configurator`, persistencia `QSettings`/tiles, rediseño de menús multi-opción, zoom web en Cog (`Ctrl+equal`/`minus`/`0`), escala HiDPI de Moonlight (`1.35x`) y tamaño de partículas `50%`–`500%` con confirmación y barra de progreso. |
 | 0.0.15 · Consolidación | Instalación limpia en Debian 13, actualización conservando preferencias e `install.env`, rollback y regresión prolongada sobre el motor QML único. |
 | 0.1.0 | Primera versión estable propuesta. |
 | 0.2.0 · Temas y plugins externos | **Temas 3rd-party:** abrir el motor QML a paquetes externos (`theme.json` + `Main.qml`) cargados desde `~/.local/share/whale/themes/` sin tocar código del proyecto, bajo una API versionada (`api_version: 1`) y con fallback automático al tema integrado ante errores. **Plugins de datos (*Live Shelves*):** arquitectura fuera de proceso (*out-of-process* con timeout, JSON por `stdout` y caché local de carátulas en `~/.cache/whale/plugins/`) para mostrar filas dinámicas (p. ej. carátulas recientes de Jellyfin o amigos conectados) y acciones controladas sin bloquear el hilo gráfico ni el watchdog. |

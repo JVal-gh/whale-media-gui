@@ -8,15 +8,15 @@ From an active X11 session in the project directory:
 PYTHONPATH=src python3 -m media_center.supervisor --platform xcb --config config/defaults.toml
 ~~~
 
-For EGLFS, select `--platform eglfs` and use the local seat and display preparation in [EGLFS_POC.md](EGLFS_POC.md). An installed package also exposes the `whale-supervisor` command.
+For EGLFS, select `--platform eglfs` and use the local seat and display preparation in [EGLFS_POC.md](archive/EGLFS_POC.md). An installed package also exposes the `whale-supervisor` command.
 
-On SIGINT or SIGTERM, the supervisor asks the running child to terminate. It waits up to five seconds before force-stopping that child. A signal produces exit status `128 + signal`. The default launch runs once. The opt-in Moonlight and web-kiosk handoffs run under `labwc` (Wayland) and return to Whale on exit; [MOONLIGHT_CAGE.md](MOONLIGHT_CAGE.md) is kept as historical reference.
+On SIGINT or SIGTERM, the supervisor asks the running child to terminate. It waits up to five seconds before force-stopping that child. A signal produces exit status `128 + signal`. The default launch runs once. The opt-in Moonlight and web-kiosk handoffs run under `labwc` (Wayland) and return to Whale on exit; [MOONLIGHT_CAGE.md](archive/MOONLIGHT_CAGE.md) is kept as historical reference.
 
 ## XFCE on demand
 
 The experimental `--xfce-on-demand` option lets **View desktop** open an XFCE session from Whale on EGLFS. The supervisor closes Whale, runs XFCE on a dedicated Xorg server and restarts Whale at the same carousel tile when the user logs out of XFCE. If Xorg cannot start, Whale returns with an in-app error. The feature requires `xinit`, `xauth`, `dbus-run-session`, `xfce4-session` and `Xorg`.
 
-Use the local VT preparation from [EGLFS_POC.md](EGLFS_POC.md), then add `--xfce-on-demand` to the EGLFS supervisor command. This requires an authenticated local VT with `XDG_VTNR` and access to run Xorg. The physical EGLFS-to-Xorg transition still needs verification on the TV.
+Use the local VT preparation from [EGLFS_POC.md](archive/EGLFS_POC.md), then add `--xfce-on-demand` to the EGLFS supervisor command. This requires an authenticated local VT with `XDG_VTNR` and access to run Xorg. The physical EGLFS-to-Xorg transition still needs verification on the TV.
 
 To exercise the same handoff from an existing X11 test session, use Xephyr:
 
