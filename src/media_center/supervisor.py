@@ -474,6 +474,7 @@ def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False
                 LOG.info("Restarting %s after update or rollback", label)
                 _refresh_pythonpath_for_layout(child_env)
                 continue
+            _refresh_pythonpath_for_layout(child_env)
             LOG.info("Restarting %s after a settings change", label)
 
 

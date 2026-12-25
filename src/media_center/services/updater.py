@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import getpass
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,6 +78,9 @@ class UpdateActionResult:
     previous_version: str
     message: str
     system_warning: str = ""
+    needs_sudo: bool = False
+    system_files_changed: tuple[str, ...] = ()
+    pending_system_dir: str = ""
 
 
 def parse_version(raw: str) -> tuple[int, ...]:
@@ -133,10 +138,9 @@ def read_build_metadata(build_dir: Path | None) -> dict[str, Any]:
                 data = loaded
         except (OSError, ValueError):
             data = {}
-    if not data.get("version"):
-        version = read_pyproject_version(build_path)
-        if version:
-            data["version"] = version
+    pyproject_version = read_pyproject_version(build_path)
+    if pyproject_version:
+        data["version"] = pyproject_version
     return data
 
 
@@ -314,15 +318,19 @@ def _download_file(url: str, dest: Path, timeout: int = 30) -> None:
             shutil.copyfileobj(response, stream)
 
 
-def _detect_system_warning(new_hashes: dict[str, str], current_meta: dict[str, Any]) -> str:
+def _changed_system_files(new_hashes: dict[str, str], current_meta: dict[str, Any]) -> tuple[str, ...]:
     old_hashes = current_meta.get("system_files_sha256")
     if not isinstance(old_hashes, dict) or not old_hashes:
-        return ""
-    changed = [
+        return ()
+    return tuple(
         rel
         for rel in SYSTEM_TRACKED_FILES
         if old_hashes.get(rel) != new_hashes.get(rel) and (rel in old_hashes or rel in new_hashes)
-    ]
+    )
+
+
+def _detect_system_warning(new_hashes: dict[str, str], current_meta: dict[str, Any]) -> str:
+    changed = _changed_system_files(new_hashes, current_meta)
     if not changed:
         return ""
     files = ", ".join(Path(rel).name for rel in changed)
@@ -618,6 +626,17 @@ def _copy_direct_snapshot(source_root: Path, dest_dir: Path) -> None:
         src_file = source_root / name
         if src_file.is_file():
             shutil.copy2(src_file, dest_dir / name)
+    if not (dest_dir / RELEASE_FILE).is_file():
+        version = read_pyproject_version(source_root)
+        _atomic_write_json(
+            dest_dir / RELEASE_FILE,
+            {
+                "version": version,
+                "ref": f"v{version}" if version else "",
+                "commit": "",
+                "channel": "install",
+            },
+        )
 
 
 def apply_update(
@@ -665,7 +684,21 @@ def apply_update(
                 repo_tree, stage_dir, ref=check.ref, commit=check.commit, channel=channel
             )
             _prevalidate_stage(stage_dir)
+            changed_system = _changed_system_files(system_hashes, current_meta)
             system_warning = check.system_warning or _detect_system_warning(system_hashes, current_meta)
+            pending_sys_dir_str = ""
+            if changed_system:
+                pending_sys_dir = resolved.root / "pending_system"
+                if pending_sys_dir.exists():
+                    shutil.rmtree(pending_sys_dir, ignore_errors=True)
+                for rel in changed_system:
+                    src_sys = repo_tree / rel
+                    if src_sys.is_file():
+                        dest_sys = pending_sys_dir / rel
+                        dest_sys.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src_sys, dest_sys)
+                if pending_sys_dir.is_dir():
+                    pending_sys_dir_str = str(pending_sys_dir)
 
             old_version = resolved.installed_version
             new_version = str(metadata.get("version") or check.available_version)
@@ -731,6 +764,9 @@ def apply_update(
                 previous_version=old_version,
                 message=f"Actualización a v{new_version} instalada. Reiniciando Whale…",
                 system_warning=system_warning,
+                needs_sudo=bool(changed_system and pending_sys_dir_str),
+                system_files_changed=changed_system,
+                pending_system_dir=pending_sys_dir_str,
             )
     except Exception as error:
         return UpdateActionResult(
@@ -803,8 +839,11 @@ def rollback_to_previous(layout: InstallLayout | None = None, *, auto: bool = Fa
                 )
                 for name in ("pyproject.toml", RELEASE_FILE, "whale-login.sh"):
                     prev_file = prev_dir / name
+                    dest_file = resolved.root / name
                     if prev_file.is_file():
-                        shutil.copy2(prev_file, resolved.root / name)
+                        shutil.copy2(prev_file, dest_file)
+                    elif name == RELEASE_FILE and dest_file.exists():
+                        dest_file.unlink()
             except BaseException:
                 if src_target.exists():
                     shutil.rmtree(src_target, ignore_errors=True)
@@ -869,6 +908,74 @@ def confirm_boot_ok(install_root: Path | None = None) -> bool:
         return True
     except OSError:
         return False
+
+
+def clear_pending_system_updates(layout: InstallLayout | None = None) -> None:
+    """Remove any staged system-file update directory."""
+    resolved = layout if layout is not None else detect_install_layout()
+    pending_dir = resolved.root / "pending_system"
+    if pending_dir.exists():
+        shutil.rmtree(pending_dir, ignore_errors=True)
+
+
+def apply_system_updates_with_sudo(
+    pending_dir: Path,
+    username: str,
+    password: str,
+    *,
+    timeout: int = 30,
+    runner=subprocess.run,
+) -> tuple[bool, str]:
+    """Install staged system files (udev rules) using sudo without persisting the password."""
+    clean_user = str(username or "").strip()
+    clean_pass = str(password or "")
+    if not clean_user:
+        return False, "Indica un usuario con permisos de sudo."
+    if not clean_pass:
+        return False, "Introduce la contraseña."
+    target_dir = Path(pending_dir)
+    if not target_dir.is_dir():
+        return False, "No hay cambios de sistema pendientes."
+
+    commands: list[str] = []
+    udev_installed = False
+    for rule_name in ("70-whale-xbox.rules", "72-whale-uinput.rules"):
+        rule_path = target_dir / "packaging" / rule_name
+        if rule_path.is_file():
+            commands.append(
+                f"install -o root -g root -m 644 {shlex.quote(str(rule_path))} "
+                f"{shlex.quote('/etc/udev/rules.d/' + rule_name)}"
+            )
+            udev_installed = True
+    if udev_installed:
+        commands.append("udevadm control --reload-rules")
+    if not commands:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        return True, "No había archivos de sistema aplicables automáticamente."
+
+    script = " && ".join(commands)
+    current_user = getpass.getuser()
+    if clean_user == current_user:
+        argv = ["sudo", "-S", "-k", "-p", "", "/bin/sh", "-c", script]
+    else:
+        argv = ["su", "-s", "/bin/sh", clean_user, "-c", f"sudo -S -k -p '' /bin/sh -c {shlex.quote(script)}"]
+
+    try:
+        proc = runner(
+            argv,
+            input=clean_pass + "\n",
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, f"No se pudo ejecutar sudo: {error}"
+
+    if proc.returncode == 0:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        return True, "Cambios de sistema aplicados con sudo."
+    return False, "Contraseña incorrecta o sin permisos de sudo."
 
 
 def handle_failed_boot(install_root: Path | None = None) -> tuple[bool, str]:

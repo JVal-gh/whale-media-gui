@@ -9,6 +9,9 @@ Rectangle {
     property int selectedIndex: 0
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
 
     signal confirmed(string action)
     signal cancelled()
@@ -107,7 +110,7 @@ Rectangle {
                     width: px(240)
                     height: px(72)
                     radius: px(16)
-                    color: focused ? "#252f43" : Qt.rgba(57 / 255, 68 / 255, 84 / 255, 163 / 255)
+                    color: focused ? root.activeFillColor : Qt.rgba(57 / 255, 68 / 255, 84 / 255, 163 / 255)
                     border.width: focused ? px(4) : px(3)
                     border.color: focused ? root.accentColor : "#3a4353"
 

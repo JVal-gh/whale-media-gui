@@ -26,11 +26,18 @@ Rectangle {
     property int prerenderConfirmIndex: 1
     property string updateConfirmMode: ""
     property int updateConfirmIndex: 1
+    property int sudoFocusIndex: 1
+    property string sudoDraftUser: ""
+    property string sudoDraftPass: ""
+    property string textKeyboardField: ""
     property real particleHoldDelta: 0.0
     property bool particleHoldInitial: true
     property bool _syncingColorFields: false
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
     property alias controller: opts
 
     signal closed()
@@ -65,7 +72,8 @@ Rectangle {
         { id: "accent", icon: "◉", title: "Color de acento", desc: "Personaliza el color de la interfaz" },
         { id: "background", icon: "◉", title: "Fondo", desc: "Personaliza el fondo de la interfaz" },
         { id: "hw_accel", icon: opts.hardwareAcceleration ? "☑" : "☐", title: "Aceleración por hardware", desc: opts.rendererLabel },
-        { id: "kiosk_overlay", icon: opts.kioskOverlayControls ? "☑" : "☐", title: "Menú flotante WebKit/Cog", desc: "Teclado y menú en pantalla" }
+        { id: "kiosk_overlay", icon: opts.kioskOverlayControls ? "☑" : "☐", title: "Menú flotante WebKit/Cog", desc: "Teclado y menú en pantalla" },
+        { id: "show_network_identity", icon: opts.showNetworkIdentity ? "☑" : "☐", title: "Mostrar host e IP en inicio", desc: "Muestra el nombre del equipo y la IP en el menú principal" }
     ]
 
     readonly property var backgroundModes: [
@@ -184,8 +192,22 @@ Rectangle {
         return false
     }
 
+    function useControllerKeyboard() {
+        return typeof whale !== "undefined" && whale && Boolean(whale.controllerConnected)
+    }
+
+    function openFieldKeyboard(field, initialText, title) {
+        textKeyboardField = field
+        inlineKeyboard.open(String(initialText || ""), String(title || ""))
+        inlineKeyboard.forceActiveFocus()
+    }
+
     function focusRgbInput(idx) {
         rgbIndex = Math.max(0, Math.min(2, idx))
+        if (useControllerKeyboard()) {
+            root.forceActiveFocus()
+            return
+        }
         if (rgbIndex === 0 && rInput) rInput.forceActiveFocus()
         else if (rgbIndex === 1 && gInput) gInput.forceActiveFocus()
         else if (rgbIndex === 2 && bInput) bInput.forceActiveFocus()
@@ -206,7 +228,13 @@ Rectangle {
         } else if (block === 1) {
             if (focusInput !== false) focusRgbInput(rgbIndex)
         } else if (block === 2) {
-            if (focusInput !== false && hexInput) hexInput.forceActiveFocus()
+            if (focusInput !== false) {
+                if (useControllerKeyboard()) {
+                    openFieldKeyboard("hex", draftHex, "Color HEX (#RRGGBB)")
+                } else if (hexInput) {
+                    hexInput.forceActiveFocus()
+                }
+            }
         }
     }
 
@@ -373,6 +401,8 @@ Rectangle {
             opts.setHardwareAcceleration(!opts.hardwareAcceleration)
         } else if (id === "kiosk_overlay") {
             opts.setKioskOverlayControls(!opts.kioskOverlayControls)
+        } else if (id === "show_network_identity") {
+            opts.setShowNetworkIdentity(!opts.showNetworkIdentity)
         } else {
             openPage(id)
         }
@@ -396,6 +426,20 @@ Rectangle {
 
     function moveFocus(dx, dy) {
         if (opts.prerendering || opts.updateBusy) {
+            return
+        }
+        if (textKeyboardField !== "") {
+            inlineKeyboard.moveFocus(dx, dy)
+            return
+        }
+        if (opts.sudoPromptVisible) {
+            if (sudoFocusIndex < 2) {
+                if (dy > 0) sudoFocusIndex = sudoFocusIndex === 0 ? 1 : 3
+                else if (dy < 0 && sudoFocusIndex === 1) sudoFocusIndex = 0
+            } else {
+                if (dy < 0) sudoFocusIndex = 1
+                else if (dx !== 0) sudoFocusIndex = dx > 0 ? 3 : 2
+            }
             return
         }
         if (updateConfirmMode !== "") {
@@ -465,6 +509,25 @@ Rectangle {
         if (opts.prerendering || opts.updateBusy) {
             return
         }
+        if (textKeyboardField !== "") {
+            inlineKeyboard.activateFocused()
+            return
+        }
+        if (opts.sudoPromptVisible) {
+            if (sudoFocusIndex === 0) {
+                openFieldKeyboard("sudo_user", sudoDraftUser || opts.sudoUsername, "Usuario con sudo")
+            } else if (sudoFocusIndex === 1) {
+                openFieldKeyboard("sudo_pass", sudoDraftPass, "Contraseña de sudo")
+            } else if (sudoFocusIndex === 2) {
+                sudoDraftPass = ""
+                opts.skipSudoAndRestart()
+            } else {
+                var passToSend = sudoDraftPass
+                sudoDraftPass = ""
+                opts.submitSudoUpdate(sudoDraftUser || opts.sudoUsername, passToSend)
+            }
+            return
+        }
         if (updateConfirmMode !== "") {
             var mode = updateConfirmMode
             updateConfirmMode = ""
@@ -504,7 +567,13 @@ Rectangle {
             } else if (colorBlock === 0) {
                 confirmSwatch(colorFocus)
             } else if (colorBlock === 1) {
-                if (syncRgbColor()) finishColorBlock(false)
+                if (useControllerKeyboard()) {
+                    if (rgbIndex === 0) openFieldKeyboard("r", draftR, "Rojo (0-255)")
+                    else if (rgbIndex === 1) openFieldKeyboard("g", draftG, "Verde (0-255)")
+                    else openFieldKeyboard("b", draftB, "Azul (0-255)")
+                } else if (syncRgbColor()) {
+                    finishColorBlock(false)
+                }
             } else if (colorBlock === 2) {
                 if (syncHexColor()) finishColorBlock(false)
             }
@@ -553,6 +622,15 @@ Rectangle {
         if (opts.prerendering || opts.updateBusy) {
             return
         }
+        if (textKeyboardField !== "") {
+            inlineKeyboard.goBack()
+            return
+        }
+        if (opts.sudoPromptVisible) {
+            sudoDraftPass = ""
+            opts.skipSudoAndRestart()
+            return
+        }
         if (updateConfirmMode !== "") {
             updateConfirmMode = ""
             return
@@ -590,6 +668,15 @@ Rectangle {
         onBackgroundApplied: (mode, path) => root.backgroundApplied(mode, path)
         onParticleScaleApplied: scale => root.particleScaleApplied(scale)
         onUpdateRestartRequested: root.updateRestartRequested()
+        onUpdateStateChanged: {
+            if (opts.sudoPromptVisible && root.sudoDraftUser === "") {
+                root.sudoDraftUser = opts.sudoUsername
+                root.sudoDraftPass = ""
+                root.sudoFocusIndex = 1
+            } else if (!opts.sudoPromptVisible) {
+                root.sudoDraftPass = ""
+            }
+        }
     }
 
     Timer {
@@ -692,9 +779,11 @@ Rectangle {
                     width: px(260)
                     height: px(150)
                     radius: px(18)
-                    color: focused ? "#252f43" : Qt.rgba(57 / 255, 68 / 255, 84 / 255, 163 / 255)
+                    color: focused ? root.activeFillColor : Qt.rgba(57 / 255, 68 / 255, 84 / 255, 163 / 255)
                     border.width: focused ? px(4) : px(2)
                     border.color: focused ? root.accentColor : "#30394a"
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
 
                     Column {
                         anchors.fill: parent
@@ -748,17 +837,21 @@ Rectangle {
                     required property int index
                     required property var modelData
                     readonly property bool focused: root.interfaceIndex === index
-                    readonly property bool isToggle: modelData.id === "hw_accel" || modelData.id === "kiosk_overlay"
+                    readonly property bool isToggle: modelData.id === "hw_accel" || modelData.id === "kiosk_overlay" || modelData.id === "show_network_identity"
                     readonly property bool toggleOn: modelData.id === "hw_accel"
                                                      ? opts.hardwareAcceleration
-                                                     : (modelData.id === "kiosk_overlay" ? opts.kioskOverlayControls : false)
+                                                     : (modelData.id === "kiosk_overlay"
+                                                        ? opts.kioskOverlayControls
+                                                        : (modelData.id === "show_network_identity" ? opts.showNetworkIdentity : false))
 
                     width: parent.width
                     height: px(78)
                     radius: px(14)
-                    color: focused ? root.accentTint(0.18) : "#1d2533"
+                    color: focused ? root.activeFillColor : "#1d2533"
                     border.width: focused ? px(3) : px(1)
                     border.color: focused ? root.accentColor : "#30394a"
+                    Behavior on color { ColorAnimation { duration: 150 } }
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
 
                     Item {
                         anchors.fill: parent
@@ -880,7 +973,7 @@ Rectangle {
                     width: parent.width
                     height: px(78)
                     radius: px(14)
-                    color: focused ? root.accentTint(0.20) : (active ? root.accentTint(0.10) : "#1d2533")
+                    color: focused ? root.activeFillColor : (active ? root.accentTint(0.10) : "#1d2533")
                     border.width: focused ? px(3) : (active ? px(2) : px(1))
                     border.color: focused ? root.accentColor : (active ? root.accentTint(0.65) : "#30394a")
 
@@ -984,7 +1077,7 @@ Rectangle {
                 width: parent.width
                 height: px(84)
                 radius: px(14)
-                color: focused ? root.accentTint(0.20) : "#1d2533"
+                color: focused ? root.activeFillColor : "#1d2533"
                 border.width: focused ? px(3) : px(1)
                 border.color: focused ? root.accentColor : "#30394a"
 
@@ -1032,7 +1125,7 @@ Rectangle {
                             height: px(42)
                             radius: px(10)
                             readonly property bool btnFocused: particleScaleControl.focused && root.particleFocusSide === 0
-                            color: btnFocused ? root.accentTint(0.32) : "#273144"
+                            color: btnFocused ? root.activeFillColor : "#273144"
                             border.width: btnFocused ? px(2) : 1
                             border.color: btnFocused ? root.accentColor : "#3e4c66"
 
@@ -1098,7 +1191,7 @@ Rectangle {
                             height: px(42)
                             radius: px(10)
                             readonly property bool btnFocused: particleScaleControl.focused && root.particleFocusSide === 1
-                            color: btnFocused ? root.accentTint(0.32) : "#273144"
+                            color: btnFocused ? root.activeFillColor : "#273144"
                             border.width: btnFocused ? px(2) : 1
                             border.color: btnFocused ? root.accentColor : "#3e4c66"
 
@@ -1624,7 +1717,7 @@ Rectangle {
                             width: Math.floor((parent.width - parent.columnSpacing * 2) / 3)
                             height: px(92)
                             radius: px(14)
-                            color: focused ? root.accentTint(0.22) : (active ? root.accentTint(0.11) : "#1d2533")
+                            color: focused ? root.activeFillColor : (active ? root.accentTint(0.11) : "#1d2533")
                             border.width: focused ? px(3) : (active ? px(2) : px(1))
                             border.color: focused ? root.accentColor : (active ? root.accentTint(0.65) : "#30394a")
 
@@ -1716,7 +1809,7 @@ Rectangle {
                     width: parent.width
                     height: px(82)
                     radius: px(14)
-                    color: focused ? root.accentTint(0.20) : "#1d2533"
+                    color: focused ? root.activeFillColor : "#1d2533"
                     border.width: focused ? px(3) : px(1)
                     border.color: focused ? root.accentColor : "#30394a"
 
@@ -1885,7 +1978,7 @@ Rectangle {
                     width: parent.width
                     height: px(48)
                     radius: px(10)
-                    color: focused ? "#252f43" : "#1f2836"
+                    color: focused ? root.activeFillColor : "#1f2836"
                     border.width: focused ? px(3) : px(1)
                     border.color: focused ? root.accentColor : "#30394a"
 
@@ -2009,7 +2102,7 @@ Rectangle {
                 width: parent.width
                 height: px(64)
                 radius: px(12)
-                color: focused ? "#252f43" : "#1f2836"
+                color: focused ? root.activeFillColor : "#1f2836"
                 border.width: focused ? px(3) : 1
                 border.color: focused ? root.accentColor : "#30394a"
 
@@ -2057,7 +2150,7 @@ Rectangle {
                 height: px(64)
                 radius: px(12)
                 opacity: enabledAction ? 1.0 : 0.55
-                color: focused ? "#252f43" : "#1f2836"
+                color: focused ? root.activeFillColor : "#1f2836"
                 border.width: focused ? px(3) : 1
                 border.color: focused ? root.accentColor : "#30394a"
 
@@ -2110,7 +2203,7 @@ Rectangle {
                 height: px(64)
                 radius: px(12)
                 opacity: opts.hasRollback ? 1.0 : 0.55
-                color: focused ? "#252f43" : "#1f2836"
+                color: focused ? root.activeFillColor : "#1f2836"
                 border.width: focused ? px(3) : 1
                 border.color: focused ? root.accentColor : "#30394a"
 
@@ -2162,7 +2255,7 @@ Rectangle {
                 width: parent.width
                 height: px(64)
                 radius: px(12)
-                color: focused ? "#252f43" : "#1f2836"
+                color: focused ? root.activeFillColor : "#1f2836"
                 border.width: focused ? px(3) : 1
                 border.color: focused ? root.accentColor : "#30394a"
 
@@ -2211,7 +2304,7 @@ Rectangle {
             width: Math.min(parent.width, px(920))
             spacing: px(10)
 
-            Text { text: "Versión: " + (opts.installedVersion !== "" ? opts.installedVersion : "0.0.14.3"); color: "#f7f8fc"; font.pixelSize: px(22) }
+            Text { text: "Versión: " + (opts.installedVersion !== "" ? opts.installedVersion : "0.0.14.4"); color: "#f7f8fc"; font.pixelSize: px(22) }
             Text { text: "Creador: JVal-gh · Colaboración: Codex, Claude y Gemini/Antigravity"; color: "#dce3ef"; font.pixelSize: px(20) }
             Text { text: "Licencia: GPLv3"; color: "#dce3ef"; font.pixelSize: px(20) }
             Text { text: "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"; color: "#a9b3c5"; font.pixelSize: px(18) }
@@ -2271,12 +2364,13 @@ Rectangle {
                     spacing: px(12)
 
                     Rectangle {
+                        id: prerenderCancelBtn
                         objectName: "prerenderCancelBtn"
                         readonly property bool focused: root.prerenderConfirmIndex === 0
                         width: cancelLbl.implicitWidth + px(36)
                         height: px(46)
                         radius: px(10)
-                        color: focused ? root.accentTint(0.22) : "#273144"
+                        color: focused ? root.activeFillColor : "#273144"
                         border.width: focused ? px(3) : 1
                         border.color: focused ? root.accentColor : "#3e4c66"
 
@@ -2286,7 +2380,7 @@ Rectangle {
                             text: "Cancelar"
                             color: "#ffffff"
                             font.pixelSize: px(17)
-                            font.bold: focused
+                            font.bold: prerenderCancelBtn.focused
                         }
 
                         MouseArea {
@@ -2303,7 +2397,7 @@ Rectangle {
                         width: acceptLbl.implicitWidth + px(36)
                         height: px(46)
                         radius: px(10)
-                        color: focused ? root.accentTint(0.32) : "#273144"
+                        color: focused ? root.activeFillColor : "#273144"
                         border.width: focused ? px(3) : 1
                         border.color: focused ? root.accentColor : "#3e4c66"
 
@@ -2438,7 +2532,7 @@ Rectangle {
                         width: updCancelLbl.implicitWidth + px(36)
                         height: px(46)
                         radius: px(10)
-                        color: focused ? root.accentTint(0.22) : "#273144"
+                        color: focused ? root.activeFillColor : "#273144"
                         border.width: focused ? px(3) : 1
                         border.color: focused ? root.accentColor : "#3e4c66"
 
@@ -2465,7 +2559,7 @@ Rectangle {
                         width: updAcceptLbl.implicitWidth + px(36)
                         height: px(46)
                         radius: px(10)
-                        color: focused ? root.accentTint(0.32) : "#273144"
+                        color: focused ? root.activeFillColor : "#273144"
                         border.width: focused ? px(3) : 1
                         border.color: focused ? root.accentColor : "#3e4c66"
 
@@ -2534,6 +2628,233 @@ Rectangle {
                     font.pixelSize: px(17)
                 }
             }
+        }
+    }
+
+    // Sudo authentication modal when an update changes system files
+    Rectangle {
+        id: updateSudoOverlay
+        objectName: "updateSudoOverlay"
+        visible: opts.sudoPromptVisible
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.05, 0.08, 0.84)
+        z: 60
+
+        Rectangle {
+            width: Math.min(parent.width - px(96), px(620))
+            height: sudoCol.implicitHeight + px(56)
+            radius: px(18)
+            anchors.centerIn: parent
+            color: "#1b2432"
+            border.width: px(2)
+            border.color: root.accentColor
+
+            Column {
+                id: sudoCol
+                anchors.fill: parent
+                anchors.margins: px(28)
+                spacing: px(14)
+
+                Text {
+                    text: "Privilegios de sudo"
+                    color: "#f6f7fb"
+                    font.pixelSize: px(24)
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: opts.sudoPromptMessage !== "" ? opts.sudoPromptMessage : "Esta actualización incluye cambios de sistema que requieren sudo."
+                    color: "#c8d2e3"
+                    font.pixelSize: px(16)
+                }
+
+                // 0: Username
+                Rectangle {
+                    objectName: "sudoUserField"
+                    readonly property bool focused: root.sudoFocusIndex === 0
+                    width: parent.width
+                    height: px(54)
+                    radius: px(10)
+                    color: focused ? root.activeFillColor : "#121822"
+                    border.width: focused ? px(3) : 1
+                    border.color: focused ? root.accentColor : "#3e4c66"
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: px(16)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Usuario:  " + (root.sudoDraftUser !== "" ? root.sudoDraftUser : opts.sudoUsername)
+                        color: "#ffffff"
+                        font.pixelSize: px(17)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: root.sudoFocusIndex = 0
+                        onClicked: {
+                            root.sudoFocusIndex = 0
+                            root.openFieldKeyboard("sudo_user", root.sudoDraftUser || opts.sudoUsername, "Usuario con sudo")
+                        }
+                    }
+                }
+
+                // 1: Password (masked)
+                Rectangle {
+                    objectName: "sudoPassField"
+                    readonly property bool focused: root.sudoFocusIndex === 1
+                    width: parent.width
+                    height: px(54)
+                    radius: px(10)
+                    color: focused ? root.activeFillColor : "#121822"
+                    border.width: focused ? px(3) : 1
+                    border.color: focused ? root.accentColor : "#3e4c66"
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: px(16)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.sudoDraftPass.length > 0
+                              ? ("Contraseña:  " + "•".repeat(root.sudoDraftPass.length))
+                              : "Contraseña:  (pulsa para escribir)"
+                        color: root.sudoDraftPass.length > 0 ? "#ffffff" : "#9aa6b8"
+                        font.pixelSize: px(17)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: root.sudoFocusIndex = 1
+                        onClicked: {
+                            root.sudoFocusIndex = 1
+                            root.openFieldKeyboard("sudo_pass", root.sudoDraftPass, "Contraseña de sudo")
+                        }
+                    }
+                }
+
+                Text {
+                    visible: opts.sudoErrorText !== ""
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: opts.sudoErrorText
+                    color: "#ff9b9b"
+                    font.pixelSize: px(15)
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: px(14)
+
+                    Rectangle {
+                        id: sudoSkipBtn
+                        objectName: "sudoSkipBtn"
+                        readonly property bool focused: root.sudoFocusIndex === 2
+                        width: sudoSkipLbl.implicitWidth + px(32)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.activeFillColor : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: sudoSkipLbl
+                            anchors.centerIn: parent
+                            text: "Omitir y reiniciar"
+                            color: "#ffffff"
+                            font.pixelSize: px(16)
+                            font.bold: sudoSkipBtn.focused
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.sudoFocusIndex = 2
+                            onClicked: {
+                                root.sudoDraftPass = ""
+                                opts.skipSudoAndRestart()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: sudoApplyBtn
+                        objectName: "sudoApplyBtn"
+                        readonly property bool focused: root.sudoFocusIndex === 3
+                        width: sudoApplyLbl.implicitWidth + px(32)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.activeFillColor : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: sudoApplyLbl
+                            anchors.centerIn: parent
+                            text: "Aplicar con sudo"
+                            color: "#ffffff"
+                            font.pixelSize: px(16)
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.sudoFocusIndex = 3
+                            onClicked: {
+                                var passToSend = root.sudoDraftPass
+                                root.sudoDraftPass = ""
+                                opts.submitSudoUpdate(root.sudoDraftUser || opts.sudoUsername, passToSend)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    TextKeyboardOverlay {
+        id: inlineKeyboard
+        objectName: "optionsInlineKeyboard"
+        anchors.fill: parent
+        z: 70
+        visible: root.textKeyboardField !== ""
+        scaleFactor: root.scaleFactor
+        accentColor: root.accentColor
+        onAccepted: value => {
+            var field = root.textKeyboardField
+            root.textKeyboardField = ""
+            if (field === "hex") {
+                root.draftHex = String(value || "").trim()
+                if (hexInput && hexInput.text !== root.draftHex) hexInput.text = root.draftHex
+                if (root.syncHexColor()) root.finishColorBlock(false)
+            } else if (field === "r") {
+                root.draftR = String(value || "").trim()
+                if (rInput && rInput.text !== root.draftR) rInput.text = root.draftR
+                root.syncRgbColor()
+            } else if (field === "g") {
+                root.draftG = String(value || "").trim()
+                if (gInput && gInput.text !== root.draftG) gInput.text = root.draftG
+                root.syncRgbColor()
+            } else if (field === "b") {
+                root.draftB = String(value || "").trim()
+                if (bInput && bInput.text !== root.draftB) bInput.text = root.draftB
+                root.syncRgbColor()
+            } else if (field === "sudo_user") {
+                root.sudoDraftUser = String(value || "").trim()
+            } else if (field === "sudo_pass") {
+                root.sudoDraftPass = String(value || "")
+            }
+            root.forceActiveFocus()
+        }
+        onCancelled: {
+            var field = root.textKeyboardField
+            root.textKeyboardField = ""
+            if (field === "hex") {
+                root.finishColorBlock(true)
+            }
+            root.forceActiveFocus()
         }
     }
 }

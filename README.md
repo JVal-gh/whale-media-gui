@@ -8,6 +8,8 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
+[Version 0.0.14.4](CHANGELOG.md#v00144) restores the header date and adds an optional **Host/IP** toggle in Settings, unifies `activeFillColor` selection highlights across all QML overlays, fixes updater rollback metadata and `44` restarts, adds a sudo authentication modal with on-screen keyboard, opens the on-screen keyboard for Settings text fields with Xbox controllers, and fixes Cog/Bluetooth Xbox input (`B` back, `BTN_THUMBR` right-click, `BTN_MIDDLE`, `ABS_RZ` scroll fallback).
+
 [Version 0.0.14.3](CHANGELOG.md#v00143) adds an in-UI repository updater (`⚙` → Updates) with pre-validation, atomic switching (`current`/`previous` or `rollback/previous`), always-available offline rollback and automatic supervisor rollback on failed boot, moves **Cerrar sesión** (`logout`) into Options, and styles the expanded `⚙` button with a darker accent shade distinct from the focused dropdown item.
 
 [Version 0.0.14.2](CHANGELOG.md#v00142) fixes the Qt Quick OpenGL GIL deadlock (`QSG_RENDER_LOOP=basic`), resolves post-QML-migration bugs (Wayland physical keyboard focus, bottom-right controller widget, vertically centered carousel, gear menu animations with dynamic accent color, continuous 24×17 RGB/HEX color picker, volume configurator launch, and `QSettings`/tile persistence), redesigns multi-option menus, and adds Cog web zoom (`Ctrl+equal`/`minus`/`0`), Moonlight HiDPI scaling (`1.35x` default), and per-theme particle sizing (`50%`–`500%`) with hold-to-repeat and prerender confirmation/progress.

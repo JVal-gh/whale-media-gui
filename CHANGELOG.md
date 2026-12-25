@@ -1,5 +1,43 @@
 # Changelog / Historial
 
+## v0.0.14.4
+
+### English
+
+- **Main menu date & optional Host/IP display:**
+  - Restore the formatted date next to the clock in `SystemHeader.qml` (`HH:mm   ·   VIE 25 DIC`, `headerClock`).
+  - Add the **Mostrar host e IP en inicio** toggle in **Settings → Interface** (`ui/show_network_identity`, default off) wired through `WhaleController`, `Main.qml`, `QmlOptionsController`, and `QuickWindow` using `BackgroundQuery` (30 s polling, paused during sleep/close).
+- **Unified selection highlight across all QML overlays:**
+  - Bind `activeFillColor` to `whale.activeFillColor` across all 7 overlays (`ThemeOptionsOverlay`, `PowerConfirmationOverlay`, `ResyncOverlay`, `TextKeyboardOverlay`, `BluetoothOverlay`, `IconPickerOverlay`, `TileManagerOverlay`) to match the main menu and header.
+- **Updater rollback fixes & sudo authentication modal:**
+  - Make `pyproject.toml` the authoritative version source in `read_build_metadata()`, synthesize `release.json` in `_copy_direct_snapshot()` when missing, and remove stale `release.json` during rollback so the UI never reports a newer version after rolling back.
+  - Restart with `RESTART_EXIT_STATUS` (`44`) after update/rollback so already-running supervisors never treat it as a crash, and refresh `PYTHONPATH` on `44`/`46`.
+  - Add `updateSudoOverlay` (`services/updater.py`, `qml_overlays.py`, `ThemeOptionsOverlay.qml`) when an update modifies system files, defaulting to the current user with masked password entry and on-screen keyboard support.
+  - Fix pre-existing `prerenderCancelBtn` `ReferenceError: focused is not defined` warning in `ThemeOptionsOverlay.qml`.
+- **On-screen keyboard for Settings text fields:**
+  - Embed `TextKeyboardOverlay` (`optionsInlineKeyboard`) inside `ThemeOptionsOverlay.qml`; with an Xbox controller connected, activating RGB/HEX or sudo user/password fields opens the on-screen keyboard with full D-pad/A/B routing.
+- **Xbox controller & Cog browser fixes:**
+  - Send `BrowserBack` (`Alt+Left` via `wtype`) on `B` (`BTN_EAST`) in Cog web browsing mode, keep `A` (`BTN_SOUTH`) as left-click, map right-stick click (`BTN_THUMBR`) to right-click, add `BTN_MIDDLE` to `UInputPointer` for `libinput` mouse compatibility, and fall back to `ABS_RZ` when `ABS_RY` is absent on Bluetooth Xbox controllers (`wayland_controller.py`, `controller.py`, `kiosk_bar.py`).
+- **Verification:** Windows (`offscreen`/`software`) `test-updater.py` (OK), `test-kiosk-overlay.py` (**22/22**), `test-quick-window.py` (**15/15**), `test-qml-overlays.py` (**9/9**), `test-qml-views.py` (**8/8**).
+
+### Español
+
+- **Fecha en inicio y opción de Host/IP:**
+  - Devuelve la fecha formateada junto al reloj en `SystemHeader.qml` (`HH:mm   ·   VIE 25 DIC`, `headerClock`).
+  - Añade el interruptor **Mostrar host e IP en inicio** en **Ajustes → Interfaz** (`ui/show_network_identity`, desactivado por defecto) enlazado entre `WhaleController`, `Main.qml`, `QmlOptionsController` y `QuickWindow` mediante `BackgroundQuery` (refresco cada 30 s, pausado en suspensión/cierre).
+- **Resalto de selección unificado en todos los overlays QML:**
+  - Enlaza `activeFillColor` a `whale.activeFillColor` en los 7 overlays (`ThemeOptionsOverlay`, `PowerConfirmationOverlay`, `ResyncOverlay`, `TextKeyboardOverlay`, `BluetoothOverlay`, `IconPickerOverlay`, `TileManagerOverlay`) para equipararlos al menú principal y la cabecera.
+- **Arreglos de rollback en el actualizador y modal de `sudo`:**
+  - Prioriza `[project].version` de `pyproject.toml` en `read_build_metadata()`, sintetiza `release.json` en `_copy_direct_snapshot()` si falta y elimina `release.json` obsoleto al hacer rollback para evitar versiones falsas en Ajustes.
+  - Reinicia con `RESTART_EXIT_STATUS` (`44`) tras actualizar/revertir para que supervisores ya en ejecución no lo traten como fallo, y refresca `PYTHONPATH` en `44`/`46`.
+  - Añade el modal `updateSudoOverlay` (`services/updater.py`, `qml_overlays.py`, `ThemeOptionsOverlay.qml`) cuando una actualización modifica archivos de sistema, con usuario actual por defecto, contraseña enmascarada y soporte de teclado en pantalla.
+  - Corrige el aviso preexistente `ReferenceError: focused is not defined` en `prerenderCancelBtn` dentro de `ThemeOptionsOverlay.qml`.
+- **Teclado en pantalla en campos de texto de Ajustes:**
+  - Integra `TextKeyboardOverlay` (`optionsInlineKeyboard`) en `ThemeOptionsOverlay.qml`; con mando Xbox conectado, activar los campos RGB/HEX o usuario/contraseña de `sudo` abre el teclado en pantalla con navegación completa por cruceta/`A`/`B`.
+- **Arreglos de mando Xbox y navegador Cog:**
+  - **`B` (`BTN_EAST`)** envía `BrowserBack` (`Alt+Left` vía `wtype`) en modo navegación web de Cog, **`A` (`BTN_SOUTH`)** mantiene clic izquierdo, **`BTN_THUMBR`** hace clic derecho, se añade `BTN_MIDDLE` en `UInputPointer` para compatibilidad con `libinput` y se añade fallback al eje **`ABS_RZ`** para el scroll del stick derecho por Bluetooth (`wayland_controller.py`, `controller.py`, `kiosk_bar.py`).
+- **Verificación:** Windows (`offscreen`/`software`) `test-updater.py` (OK), `test-kiosk-overlay.py` (**22/22**), `test-quick-window.py` (**15/15**), `test-qml-overlays.py` (**9/9**), `test-qml-views.py` (**8/8**).
+
 ## v0.0.14.3
 
 ### English

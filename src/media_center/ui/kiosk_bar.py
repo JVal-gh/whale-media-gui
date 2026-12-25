@@ -42,6 +42,8 @@ SPECIAL_WTYPE_KEYS = {
 
 SPECIAL_WTYPE_COMBOS = {
     "Shift+Tab": ("shift", "Tab"),
+    "Alt+Left": ("alt", "Left"),
+    "BrowserBack": ("alt", "Left"),
     "ZoomIn": ("ctrl", "equal"),
     "Ctrl+equal": ("ctrl", "equal"),
     "Ctrl+plus": ("ctrl", "plus"),

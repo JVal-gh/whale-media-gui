@@ -19,7 +19,7 @@ from ..handoff import (
 from ..input.controller import Controller
 from ..services.applications import ApplicationService
 from ..services.display_sleep import normalize_screen_sleep_minutes, set_display_dpms
-from ..services.identity import xbox_battery
+from ..services.identity import network_identity, xbox_battery
 from ..services.kiosk import extract_kiosk_url, is_firefox_web_command, wpe_kiosk_launch
 from ..services.query import BackgroundQuery
 from ..services.updater import confirm_boot_ok
@@ -94,6 +94,13 @@ class QuickWindow(QQuickView):
         self._battery_timer.setInterval(30000)
         self._battery_timer.timeout.connect(self._poll_controller_battery)
         self._battery_timer.start()
+        self._show_network_identity = False
+        self._identity_query = BackgroundQuery(self)
+        self._identity_query.ready.connect(self._set_network_identity)
+        self._identity_timer = QTimer(self)
+        self._identity_timer.setInterval(30000)
+        self._identity_timer.timeout.connect(self._poll_network_identity)
+        self._apply_network_identity_visibility(self.settings.value("ui/show_network_identity", False, type=bool))
         self.whale_controller.moveRequested.connect(self.move_focus)
         self.whale_controller.tileActivated.connect(self._on_tile_activated)
         self.whale_controller.tileSelected.connect(self.select_tile)
@@ -373,10 +380,12 @@ class QuickWindow(QQuickView):
                 options_ctrl.loadFromSettings()
         if options_ctrl is not None and hasattr(options_ctrl, "particleScaleApplied"):
             options_ctrl.particleScaleApplied.connect(self._apply_particle_scale)
+        if options_ctrl is not None and hasattr(options_ctrl, "networkIdentityToggled"):
+            options_ctrl.networkIdentityToggled.connect(self._apply_network_identity_visibility)
         if options_ctrl is not None and hasattr(options_ctrl, "updateRestartRequested"):
-            options_ctrl.updateRestartRequested.connect(lambda: self.restart_interface(UPDATE_RESTART_STATUS))
+            options_ctrl.updateRestartRequested.connect(lambda: self.restart_interface(RESTART_EXIT_STATUS))
         elif hasattr(item, "updateRestartRequested"):
-            item.updateRestartRequested.connect(lambda: self.restart_interface(UPDATE_RESTART_STATUS))
+            item.updateRestartRequested.connect(lambda: self.restart_interface(RESTART_EXIT_STATUS))
         if hasattr(item, "confirmed"):
             item.confirmed.connect(self.perform_confirmed_action)
         for sig_name in ("closed", "cancelled", "finished"):
@@ -472,6 +481,24 @@ class QuickWindow(QQuickView):
             self.whale_controller.set_controller_status(
                 True, self.controller_battery, self.controller_name
             )
+
+    def _apply_network_identity_visibility(self, visible: bool):
+        self._show_network_identity = bool(visible)
+        self.whale_controller.set_network_identity(self._show_network_identity)
+        if self._show_network_identity and not self.sleeping and self.exit_status is None:
+            self._identity_query.request(network_identity, replace=True)
+            if not self._identity_timer.isActive():
+                self._identity_timer.start()
+        else:
+            self._identity_timer.stop()
+
+    def _poll_network_identity(self):
+        if self._show_network_identity and not self.sleeping and self.exit_status is None:
+            self._identity_query.request(network_identity)
+
+    def _set_network_identity(self, result):
+        if self._show_network_identity and isinstance(result, tuple) and len(result) >= 2:
+            self.whale_controller.set_network_identity(True, result[0], result[1])
 
     def _open_volume_configurator(self):
         try:
@@ -630,6 +657,7 @@ class QuickWindow(QQuickView):
         self._sleep_elapsed.start()
         self.sleep_timer.stop()
         self._battery_timer.stop()
+        self._identity_timer.stop()
         self.whale_controller.set_suspended(True)
         self.rootObject().setProperty("sleeping", True)
         set_display_dpms(False, native_display=self.native_display)
@@ -645,6 +673,9 @@ class QuickWindow(QQuickView):
         self.rootObject().setProperty("sleeping", False)
         self.whale_controller.set_suspended(False)
         self._battery_timer.start()
+        if self._show_network_identity:
+            self._identity_timer.start()
+            self._identity_query.request(network_identity, replace=True)
         self._reset_sleep_timer()
 
     def request_handoff(self, action, tile_id, extra=None):
@@ -705,6 +736,7 @@ class QuickWindow(QQuickView):
         self.controller.release()
         self.sleep_timer.stop()
         self._battery_timer.stop()
+        self._identity_timer.stop()
         self.whale_controller.set_suspended(True)
         self.rootObject().setProperty("closing", True)
         if not self.isExposed() or self.sleeping:

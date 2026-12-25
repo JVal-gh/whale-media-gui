@@ -531,6 +531,94 @@ class QuickWindowTests(unittest.TestCase):
             self.assertAlmostEqual(float(bg.property("particleScale")), 1.75, places=2)
             load_mock.assert_called_once()
 
+    def test_header_date_and_optional_network_identity(self):
+        with patch.object(
+            qw_mod,
+            "network_identity",
+            return_value=("media-srv - user", "192.168.0.13  ·  Ethernet (enp1s0)"),
+        ):
+            window = self._new_window("classic")
+            root = window.rootObject()
+
+            # Header clock shows both time and formatted date separated by "·".
+            header = root.findChild(object, "systemHeader")
+            self.assertIsNotNone(header)
+            clock = header.findChild(object, "headerClock")
+            self.assertIsNotNone(clock)
+            self.assertIn("·", str(clock.property("text")))
+
+            # Host/IP widget hidden by default.
+            identity_widget = root.findChild(object, "networkIdentityWidget")
+            host_label = root.findChild(object, "hostIdentityLabel")
+            net_label = root.findChild(object, "networkAddressLabel")
+            self.assertIsNotNone(identity_widget)
+            self.assertFalse(bool(identity_widget.property("visible")))
+
+            # Toggle on via OptionsController -> visible, populated, and persisted.
+            window.system_action("options")
+            wait(60)
+            ctrl = window._overlay_item().findChild(object, "optionsController")
+            self.assertIsNotNone(ctrl)
+            ctrl.setShowNetworkIdentity(True)
+            wait(80)
+            self.assertTrue(bool(identity_widget.property("visible")))
+            self.assertEqual(str(host_label.property("text")), "media-srv - user")
+            self.assertEqual(str(net_label.property("text")), "192.168.0.13  ·  Ethernet (enp1s0)")
+
+            second = QuickWindow(load_config(None), capture_allowed=False)
+            second.resize(1280, 720)
+            self.addCleanup(second.deleteLater)
+            self.addCleanup(second.close)
+            self.assertTrue(second.whale_controller.showNetworkIdentity)
+
+    def test_options_overlay_active_fill_matches_whale_controller(self):
+        window = self._new_window("classic")
+        window.system_action("options")
+        wait(60)
+        item = window._overlay_item()
+        self.assertIsNotNone(item)
+        self.assertEqual(QColor(item.property("activeFillColor")), window.whale_controller.activeFillColor)
+        window.whale_controller.refresh_theme_colors("#f28fc5")
+        wait(20)
+        self.assertEqual(QColor(item.property("activeFillColor")), window.whale_controller.activeFillColor)
+
+    def test_options_text_field_opens_keyboard_with_xbox_controller(self):
+        window = self._new_window("classic")
+        window._on_controller_connected("Xbox Wireless Controller")
+        window.system_action("options")
+        wait(60)
+        item = window._overlay_item()
+        self.assertIsNotNone(item)
+        kb = item.findChild(object, "optionsInlineKeyboard")
+        self.assertIsNotNone(kb)
+
+        # Accent -> HEX block -> A opens on-screen keyboard
+        item.openPage("accent")
+        item.setProperty("colorBlock", 2)
+        item.activateFocused()
+        self.assertEqual(str(item.property("textKeyboardField")), "hex")
+        self.assertTrue(bool(kb.property("visible")))
+        kb.accepted.emit("#112233")
+        wait(20)
+        self.assertEqual(str(item.property("textKeyboardField")), "")
+        self.assertFalse(bool(kb.property("visible")))
+        self.assertEqual(str(item.property("draftHex")).upper(), "#112233")
+
+        # Accent -> RGB block -> enter -> A opens on-screen keyboard for R channel
+        item.setProperty("colorBlock", 1)
+        item.setProperty("colorEditing", False)
+        item.setProperty("rgbIndex", 0)
+        item.activateFocused()  # enter RGB editing without stealing focus
+        self.assertTrue(bool(item.property("colorEditing")))
+        self.assertEqual(str(item.property("textKeyboardField")), "")
+        item.activateFocused()  # open keyboard for R
+        self.assertEqual(str(item.property("textKeyboardField")), "r")
+        self.assertTrue(bool(kb.property("visible")))
+        kb.accepted.emit("200")
+        wait(20)
+        self.assertEqual(str(item.property("textKeyboardField")), "")
+        self.assertEqual(str(item.property("draftR")), "200")
+
 
 if __name__ == "__main__":
     unittest.main()

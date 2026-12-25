@@ -193,6 +193,7 @@ class WhaleController(QObject):
     tileSelected = Signal(int)
     moveRequested = Signal(int, int)
     reorderToggled = Signal()
+    networkIdentityChanged = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -207,6 +208,9 @@ class WhaleController(QObject):
         self._controller_connected = False
         self._controller_battery: int | None = None
         self._controller_name = ""
+        self._show_network_identity = False
+        self._host_identity_text = ""
+        self._network_address_text = ""
         accent = QColor(accent_color())
         self._accent_color = accent
         fill = accent_tint("#344968", accent)
@@ -274,6 +278,18 @@ class WhaleController(QObject):
     @Property(str, notify=controllerStatusChanged)
     def controllerStatusText(self) -> str:
         return "Mando Xbox conectado" if self._controller_connected else "Mando Xbox desconectado"
+
+    @Property(bool, notify=networkIdentityChanged)
+    def showNetworkIdentity(self) -> bool:
+        return self._show_network_identity
+
+    @Property(str, notify=networkIdentityChanged)
+    def hostIdentityText(self) -> str:
+        return self._host_identity_text
+
+    @Property(str, notify=networkIdentityChanged)
+    def networkAddressText(self) -> str:
+        return self._network_address_text
 
     # --- Slots callable from QML ---
 
@@ -375,6 +391,26 @@ class WhaleController(QObject):
         self._controller_name = name
         if changed:
             self.controllerStatusChanged.emit()
+
+    def set_network_identity(
+        self,
+        visible: bool,
+        host_text: str | None = None,
+        network_text: str | None = None,
+    ) -> None:
+        visible = bool(visible)
+        new_host = self._host_identity_text if host_text is None else str(host_text)
+        new_net = self._network_address_text if network_text is None else str(network_text)
+        changed = (
+            visible != self._show_network_identity
+            or new_host != self._host_identity_text
+            or new_net != self._network_address_text
+        )
+        self._show_network_identity = visible
+        self._host_identity_text = new_host
+        self._network_address_text = new_net
+        if changed:
+            self.networkIdentityChanged.emit()
 
     def refresh_theme_colors(self, accent: str | QColor | None = None) -> None:
         chosen = QColor(accent if accent is not None else accent_color())

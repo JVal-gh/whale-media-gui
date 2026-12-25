@@ -14,6 +14,9 @@ Rectangle {
     property string editingField: ""
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
     property alias controller: mgr
 
     signal saveRequested(var items)
@@ -300,7 +303,7 @@ Rectangle {
                         height: px(52)
                         width: actionLabel.implicitWidth + px(36)
                         radius: px(12)
-                        color: focused ? "#303e54" : "#202a3a"
+                        color: focused ? root.activeFillColor : "#202a3a"
                         border.width: focused ? px(3) : px(1)
                         border.color: focused ? root.accentColor : "#3a4659"
 
@@ -352,7 +355,7 @@ Rectangle {
                     width: parent.width
                     height: px(48)
                     radius: px(10)
-                    color: focused ? "#252f43" : "#1c2432"
+                    color: focused ? root.activeFillColor : "#1c2432"
                     border.width: focused ? px(3) : px(1)
                     border.color: focused ? root.accentColor : "#303b4f"
 
@@ -419,7 +422,7 @@ Rectangle {
                             width: parent.width
                             height: px(46)
                             radius: px(10)
-                            color: focused ? "#252f43" : "#1b2330"
+                            color: focused ? root.activeFillColor : "#1b2330"
                             border.width: focused ? px(2) : px(1)
                             border.color: focused ? root.accentColor : "#303b4f"
 

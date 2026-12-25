@@ -8,6 +8,9 @@ Rectangle {
 
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
     property int focusIndex: 0
     property int categoryIndex: 0
     property int columns: 10
@@ -177,7 +180,7 @@ Rectangle {
                         width: Math.max(px(64), Math.floor((iconGrid.width - (root.columns - 1) * px(10)) / root.columns))
                         height: px(68)
                         radius: px(12)
-                        color: focused ? "#303e54" : "#1b2330"
+                        color: focused ? root.activeFillColor : "#1b2330"
                         border.width: focused ? px(3) : px(1)
                         border.color: focused ? root.accentColor : "#303b4f"
 

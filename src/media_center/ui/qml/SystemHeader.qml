@@ -26,6 +26,14 @@ Item {
         activeFill: whale ? whale.activeFillColor : "#344968"
     }
 
+    function formatClockDate(dt) {
+        var weekdays = ["DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"]
+        var months = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
+        var day = dt.getDate()
+        var dayStr = (day < 10 ? "0" : "") + day
+        return Qt.formatTime(dt, "HH:mm") + "   ·   " + weekdays[dt.getDay()] + " " + dayStr + " " + months[dt.getMonth()]
+    }
+
     function dropdownOpacity(index) {
         if (index === 0)
             return 1.0
@@ -113,10 +121,11 @@ Item {
         anchors.right: controls.left
         anchors.rightMargin: 24 * header.scaleFactor
         Text {
+            objectName: "headerClock"
             anchors.right: parent.right
-            text: Qt.formatTime(header.now, "HH:mm")
+            text: header.formatClockDate(header.now)
             color: "white"
-            font.pixelSize: 30 * header.scaleFactor
+            font.pixelSize: 28 * header.scaleFactor
         }
         Text {
             id: captionText

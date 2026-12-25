@@ -49,7 +49,7 @@ class UInputPointer:
         ec = self.ecodes
         capabilities = {
             ec.EV_REL: [ec.REL_X, ec.REL_Y, ec.REL_WHEEL],
-            ec.EV_KEY: [ec.BTN_LEFT, ec.BTN_RIGHT],
+            ec.EV_KEY: [ec.BTN_LEFT, ec.BTN_RIGHT, ec.BTN_MIDDLE],
         }
         try:
             self.uinput = self.evdev.UInput(capabilities, name="whale-wayland-pointer")
@@ -161,6 +161,7 @@ class WaylandControllerBridge:
         self.dpad_pressed: set[int] = set()
         self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
         self.right_y = 0.0
+        self._scroll_axis: int | None = None
         self.remainder = [0.0, 0.0]
         self.last_scroll = 0.0
         self.dpad_direction: tuple[int, int] = (0, 0)
@@ -223,7 +224,16 @@ class WaylandControllerBridge:
                 self.last_device_path = path
                 self.blocked_keys = set(candidate.active_keys())
                 self.blocked_axes = set()
-                for axis_code in (ec.ABS_X, ec.ABS_Y, ec.ABS_RY, ec.ABS_HAT0X, ec.ABS_HAT0Y):
+                if ec.ABS_RY in axes:
+                    self._scroll_axis = ec.ABS_RY
+                elif hasattr(ec, "ABS_RZ") and ec.ABS_RZ in axes:
+                    self._scroll_axis = ec.ABS_RZ
+                else:
+                    self._scroll_axis = None
+                check_axes = [ec.ABS_X, ec.ABS_Y, ec.ABS_HAT0X, ec.ABS_HAT0Y]
+                if self._scroll_axis is not None:
+                    check_axes.append(self._scroll_axis)
+                for axis_code in check_axes:
                     if axis_code in axes:
                         try:
                             info = candidate.absinfo(axis_code)
@@ -268,6 +278,7 @@ class WaylandControllerBridge:
         self.blocked_axes.clear()
         self.axes = {"x": 0.0, "y": 0.0, "hat_x": 0, "hat_y": 0}
         self.right_y = 0.0
+        self._scroll_axis = None
         self.remainder = [0.0, 0.0]
         self.dpad_direction = (0, 0)
         if was_connected and notify and self.on_connection_changed is not None:
@@ -305,7 +316,10 @@ class WaylandControllerBridge:
                 self.axes["hat_x"] = int(value)
             elif code == ec.ABS_HAT0Y:
                 self.axes["hat_y"] = int(value)
-            elif code == ec.ABS_RY:
+            elif (
+                (self._scroll_axis is not None and code == self._scroll_axis)
+                or (self._scroll_axis is None and code in (ec.ABS_RY, getattr(ec, "ABS_RZ", -1)))
+            ):
                 self.right_y = val
             return
 
@@ -371,10 +385,12 @@ class WaylandControllerBridge:
         # Web browsing mode (both menu and keyboard closed).
         if code == ec.BTN_SOUTH:
             self._ensure_pointer().button("left", value == 1)
-        elif code == ec.BTN_EAST:
+        elif code == ec.BTN_THUMBR:
             self._ensure_pointer().button("right", value == 1)
         elif value == 1:
-            if code == ec.BTN_NORTH:
+            if code == ec.BTN_EAST:
+                self.on_key("BrowserBack")
+            elif code == ec.BTN_NORTH:
                 self.on_key("Return")
             elif code == ec.BTN_WEST:
                 self.on_toggle_keyboard()

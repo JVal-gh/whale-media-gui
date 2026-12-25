@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 from pathlib import Path
 import re
@@ -18,8 +19,10 @@ from ..services.updater import (
     DEFAULT_CHANNEL,
     DEFAULT_REPO,
     VALID_CHANNELS,
+    apply_system_updates_with_sudo,
     apply_update,
     check_for_updates,
+    clear_pending_system_updates,
     detect_install_layout,
     rollback_to_previous,
 )
@@ -259,6 +262,7 @@ class QmlOptionsController(QObject):
     keyboardCloseOnAcceptChanged = Signal(bool)
     hardwareAccelerationChanged = Signal()
     kioskOverlayControlsChanged = Signal()
+    showNetworkIdentityChanged = Signal()
     backgroundModeChanged = Signal()
     backgroundImageChanged = Signal()
     particleScaleChanged = Signal()
@@ -285,6 +289,7 @@ class QmlOptionsController(QObject):
     screenSleepApplied = Signal(int, bool)
     graphicsToggled = Signal(bool)
     kioskOverlayToggled = Signal(bool)
+    networkIdentityToggled = Signal(bool)
     storageSaved = Signal(str, bool)
     resyncRequested = Signal()
     volumeConfigRequested = Signal()
@@ -301,6 +306,7 @@ class QmlOptionsController(QObject):
         self._keyboard_close_on_accept = False
         self._hardware_acceleration = True
         self._kiosk_overlay_controls = True
+        self._show_network_identity = False
         self._background_mode = "none"
         self._background_image = ""
         self._particle_scale = DEFAULT_PARTICLE_SCALE
@@ -338,6 +344,11 @@ class QmlOptionsController(QObject):
         self._update_status_text = ""
         self._update_error_text = ""
         self._last_update_check = None
+        self._sudo_prompt_visible = False
+        self._sudo_username = getpass.getuser()
+        self._sudo_error_text = ""
+        self._sudo_prompt_message = ""
+        self._pending_system_dir = ""
         self._updateTaskFinished.connect(self._on_update_task_finished, Qt.ConnectionType.QueuedConnection)
         self.refreshUpdateInfo()
 
@@ -390,6 +401,10 @@ class QmlOptionsController(QObject):
     @Property(bool, notify=kioskOverlayControlsChanged)
     def kioskOverlayControls(self) -> bool:
         return self._kiosk_overlay_controls
+
+    @Property(bool, notify=showNetworkIdentityChanged)
+    def showNetworkIdentity(self) -> bool:
+        return self._show_network_identity
 
     @Property(str, notify=backgroundModeChanged)
     def backgroundMode(self) -> str:
@@ -542,6 +557,9 @@ class QmlOptionsController(QObject):
 
         self._kiosk_overlay_controls = settings.value("kiosk/overlay_controls", True, type=bool)
         self.kioskOverlayControlsChanged.emit()
+
+        self._show_network_identity = settings.value("ui/show_network_identity", False, type=bool)
+        self.showNetworkIdentityChanged.emit()
 
         bg_mode = str(settings.value("background/mode", "none") or "none")
         self._background_mode = bg_mode if bg_mode in _VALID_BG_MODES else "none"
@@ -813,6 +831,15 @@ class QmlOptionsController(QObject):
         self._save_value("kiosk/overlay_controls", flag)
         self.kioskOverlayToggled.emit(flag)
 
+    @Slot(bool)
+    def setShowNetworkIdentity(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag != self._show_network_identity:
+            self._show_network_identity = flag
+            self.showNetworkIdentityChanged.emit()
+        self._save_value("ui/show_network_identity", flag)
+        self.networkIdentityToggled.emit(flag)
+
     @Slot(str, bool)
     def saveStorage(self, path: str, visible: bool) -> None:
         new_path = str(path or "")
@@ -896,6 +923,53 @@ class QmlOptionsController(QObject):
     @Property(str, notify=updateStateChanged)
     def updateErrorText(self) -> str:
         return self._update_error_text
+
+    @Property(bool, notify=updateStateChanged)
+    def sudoPromptVisible(self) -> bool:
+        return self._sudo_prompt_visible
+
+    @Property(str, notify=updateStateChanged)
+    def sudoUsername(self) -> str:
+        return self._sudo_username
+
+    @Property(str, notify=updateStateChanged)
+    def sudoErrorText(self) -> str:
+        return self._sudo_error_text
+
+    @Property(str, notify=updateStateChanged)
+    def sudoPromptMessage(self) -> str:
+        return self._sudo_prompt_message
+
+    @Slot(str, str)
+    def submitSudoUpdate(self, username: str, password: str) -> None:
+        if not self._sudo_prompt_visible or self._update_busy:
+            return
+        pending = self._pending_system_dir
+        clean_user = str(username or "").strip() or getpass.getuser()
+        self._sudo_username = clean_user
+        self._sudo_error_text = ""
+        if not pending:
+            self._sudo_prompt_visible = False
+            self.updateStateChanged.emit()
+            self.updateRestartRequested.emit()
+            return
+        self._run_update_task(
+            "sudo",
+            "Aplicando cambios de sistema con sudo…",
+            lambda: apply_system_updates_with_sudo(Path(pending), clean_user, str(password or "")),
+        )
+
+    @Slot()
+    def skipSudoAndRestart(self) -> None:
+        if self._update_busy:
+            return
+        clear_pending_system_updates()
+        self._pending_system_dir = ""
+        self._sudo_prompt_visible = False
+        self._sudo_error_text = ""
+        self._sudo_prompt_message = ""
+        self.updateStateChanged.emit()
+        self.updateRestartRequested.emit()
 
     @Slot()
     def refreshUpdateInfo(self) -> None:
@@ -1009,6 +1083,22 @@ class QmlOptionsController(QObject):
             self.refreshUpdateInfo()
             return
 
+        if kind == "sudo":
+            ok, msg = result if isinstance(result, tuple) and len(result) == 2 else (False, str(result))
+            if ok:
+                self._pending_system_dir = ""
+                self._sudo_prompt_visible = False
+                self._sudo_error_text = ""
+                self._sudo_prompt_message = ""
+                self._update_status_text = str(msg)
+                self._update_error_text = ""
+                self.refreshUpdateInfo()
+                self.updateRestartRequested.emit()
+            else:
+                self._sudo_error_text = str(msg or "No se pudo autenticar con sudo.")
+                self.updateStateChanged.emit()
+            return
+
         if kind in ("apply", "rollback"):
             if result.ok:
                 self._update_available = False
@@ -1017,6 +1107,16 @@ class QmlOptionsController(QObject):
                 self._update_system_warning = str(getattr(result, "system_warning", "") or "")
                 self._update_status_text = str(result.message or "")
                 self._update_error_text = ""
+                if kind == "apply" and getattr(result, "needs_sudo", False) and getattr(result, "pending_system_dir", ""):
+                    self._pending_system_dir = str(result.pending_system_dir)
+                    self._sudo_prompt_visible = True
+                    self._sudo_username = getpass.getuser()
+                    self._sudo_prompt_message = str(
+                        result.system_warning or "Esta actualización incluye cambios de sistema que requieren sudo."
+                    )
+                    self._sudo_error_text = ""
+                    self.refreshUpdateInfo()
+                    return
                 self.refreshUpdateInfo()
                 self.updateRestartRequested.emit()
             else:

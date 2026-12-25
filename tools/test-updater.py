@@ -23,8 +23,10 @@ from media_center.services.updater import (  # noqa: E402
     INSTALL_ROOT_ENV,
     PENDING_BOOT_FILE,
     RELEASE_FILE,
+    apply_system_updates_with_sudo,
     apply_update,
     check_for_updates,
+    clear_pending_system_updates,
     confirm_boot_ok,
     detect_install_layout,
     handle_failed_boot,
@@ -201,6 +203,10 @@ def test_mock_http_check_and_direct_update_rollback(base: str, state: _MockGitHu
         assert res.ok, res
         assert res.version == "0.0.15"
         assert "install.sh" in res.system_warning, res
+        assert res.needs_sudo is True, res
+        assert res.pending_system_dir and Path(res.pending_system_dir).is_dir(), res
+        clear_pending_system_updates(detect_install_layout(root))
+        assert not Path(res.pending_system_dir).exists()
         assert (root / PENDING_BOOT_FILE).is_file()
 
         after = detect_install_layout(root)
@@ -282,6 +288,55 @@ def test_branch_check(base: str, state: _MockGitHubState) -> None:
         assert check.ok and check.update_available, check
         assert check.commit == "bbb2222"
     print("[OK] branch commit update check")
+
+
+def test_direct_rollback_without_initial_release_json(base: str, state: _MockGitHubState) -> None:
+    """Reproduces /home/user/whale-native having pyproject.toml (0.0.14.2) without release.json."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_direct_install(root, "0.0.14.2")
+        (root / RELEASE_FILE).unlink()
+        tar_v15 = _make_repo_tarball(version="0.0.15")
+        state.routes = {
+            "/repos/test/whale/releases/latest": (
+                200,
+                "application/json",
+                json.dumps(
+                    {
+                        "tag_name": "v0.0.15",
+                        "target_commitish": "1234567",
+                        "tarball_url": f"{base}/v15-norel.tar.gz",
+                    }
+                ).encode("utf-8"),
+            ),
+            "/v15-norel.tar.gz": (200, "application/gzip", tar_v15),
+        }
+
+        check = check_for_updates(
+            repo="test/whale", channel="releases", layout=detect_install_layout(root), api_base=base, archive_base=base
+        )
+        assert check.ok and check.update_available
+        assert apply_update(check, layout=detect_install_layout(root), channel="releases").ok
+        assert confirm_boot_ok(root) is True
+        assert detect_install_layout(root).installed_version == "0.0.15"
+
+        # Rollback back to 0.0.14.2 -> version must be 0.0.14.2 and 0.0.15 must show as available again.
+        rb1 = rollback_to_previous(detect_install_layout(root), auto=False)
+        assert rb1.ok, rb1
+        after_rb1 = detect_install_layout(root)
+        assert after_rb1.installed_version == "0.0.14.2", after_rb1
+        assert after_rb1.previous_version == "0.0.15", after_rb1
+        check_again = check_for_updates(
+            repo="test/whale", channel="releases", layout=after_rb1, api_base=base, archive_base=base
+        )
+        assert check_again.ok and check_again.update_available, check_again
+
+        # Second rollback swaps cleanly back to 0.0.15.
+        rb2 = rollback_to_previous(after_rb1, auto=False)
+        assert rb2.ok, rb2
+        assert detect_install_layout(root).installed_version == "0.0.15"
+        assert detect_install_layout(root).previous_version == "0.0.14.2"
+    print("[OK] direct rollback without initial release.json (no stale version)")
 
 
 def test_symlink_layout(base: str, state: _MockGitHubState) -> None:
@@ -397,6 +452,31 @@ def test_qml_updates_overlay() -> None:
     print("[OK] QML ThemeOptionsOverlay updates page + rollback confirmation")
 
 
+def test_apply_system_updates_with_sudo() -> None:
+    import getpass
+    import subprocess
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pending = Path(tmp) / "pending_system"
+        rule_dir = pending / "packaging"
+        rule_dir.mkdir(parents=True)
+        (rule_dir / "72-whale-uinput.rules").write_text('KERNEL=="uinput"\n', encoding="utf-8")
+
+        captured = {}
+
+        def fake_run(argv, **kwargs):
+            captured["argv"] = argv
+            captured["input"] = kwargs.get("input")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        ok, msg = apply_system_updates_with_sudo(pending, getpass.getuser(), "secret123", runner=fake_run)
+        assert ok, msg
+        assert captured["argv"][:4] == ["sudo", "-S", "-k", "-p"]
+        assert captured["input"] == "secret123\n"
+        assert not pending.exists()
+    print("[OK] apply_system_updates_with_sudo stdin auth + cleanup")
+
+
 def main() -> int:
     state = _MockGitHubState()
     server, base = _start_mock_server(state)
@@ -406,10 +486,12 @@ def main() -> int:
         test_mock_http_check_and_direct_update_rollback(base, state)
         test_broken_tarball_rejected(base, state)
         test_branch_check(base, state)
+        test_direct_rollback_without_initial_release_json(base, state)
         test_symlink_layout(base, state)
     finally:
         server.shutdown()
         server.server_close()
+    test_apply_system_updates_with_sudo()
     test_qml_updates_overlay()
     print("ALL UPDATER TESTS PASSED")
     return 0

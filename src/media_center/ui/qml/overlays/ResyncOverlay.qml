@@ -12,6 +12,9 @@ Rectangle {
     property string detailText: "Pon el otro mando Xbox en modo de sincronización. Si falla el cambio, se intentará recuperar el mando anterior."
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
 
     signal resyncRequested()
     signal cancelled()
@@ -157,7 +160,7 @@ Rectangle {
                     width: px(230)
                     height: px(68)
                     radius: px(14)
-                    color: focused ? "#303e54" : "#394454"
+                    color: focused ? root.activeFillColor : "#394454"
                     border.width: focused ? px(3) : px(2)
                     border.color: focused ? root.accentColor : "#536176"
 

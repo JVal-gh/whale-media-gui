@@ -47,6 +47,32 @@ Rectangle {
                                                      : Math.min(parent.height - header.height, 330 * whale.scaleFactor)
             source: whale.activeTheme === "classic" ? "ClassicGridView.qml" : "CarouselView.qml"
         }
+        Column {
+            id: networkIdentityWidget
+            objectName: "networkIdentityWidget"
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            spacing: Math.round(2 * whale.scaleFactor)
+            visible: whale.showNetworkIdentity
+            z: 1
+
+            Text {
+                id: hostIdentityLabel
+                objectName: "hostIdentityLabel"
+                text: whale.hostIdentityText
+                color: "#dce3ef"
+                font.pixelSize: Math.round(15 * whale.scaleFactor)
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                id: networkAddressLabel
+                objectName: "networkAddressLabel"
+                text: whale.networkAddressText
+                color: "#9aa6b8"
+                font.pixelSize: Math.round(13 * whale.scaleFactor)
+            }
+        }
         Row {
             id: controllerStatusWidget
             objectName: "controllerStatusWidget"

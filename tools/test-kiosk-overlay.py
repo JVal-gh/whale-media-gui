@@ -178,6 +178,8 @@ class KioskWtypeInjectionTests(unittest.TestCase):
         self.assertEqual(kiosk_bar.build_wtype_command("Down"), ["wtype", "-k", "Down"])
         self.assertEqual(kiosk_bar.build_wtype_command("Left"), ["wtype", "-k", "Left"])
         self.assertEqual(kiosk_bar.build_wtype_command("Right"), ["wtype", "-k", "Right"])
+        self.assertEqual(kiosk_bar.build_wtype_command("BrowserBack"), ["wtype", "-M", "alt", "-k", "Left", "-m", "alt"])
+        self.assertEqual(kiosk_bar.build_wtype_command("Alt+Left"), ["wtype", "-M", "alt", "-k", "Left", "-m", "alt"])
         self.assertEqual(kiosk_bar.build_wtype_command("Espacio"), ["wtype", "--", " "])
         self.assertEqual(kiosk_bar.build_wtype_command("ñ"), ["wtype", "--", "ñ"])
         self.assertEqual(kiosk_bar.build_wtype_command("-"), ["wtype", "--", "-"])
@@ -284,6 +286,7 @@ class _FakeEcodes:
     BTN_SELECT = 314
     BTN_START = 315
     BTN_THUMBL = 317
+    BTN_THUMBR = 318
     BTN_DPAD_UP = 544
     BTN_DPAD_DOWN = 545
     BTN_DPAD_LEFT = 546
@@ -329,9 +332,13 @@ class WaylandControllerBridgeTests(unittest.TestCase):
 
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_SOUTH, 1))
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_SOUTH, 0))
+        bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_THUMBR, 1))
+        bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_THUMBR, 0))
+        self.assertEqual(pointer.buttons, [("left", True), ("left", False), ("right", True), ("right", False)])
+
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_EAST, 1))
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_EAST, 0))
-        self.assertEqual(pointer.buttons, [("left", True), ("left", False), ("right", True), ("right", False)])
+        self.assertIn(("key", "BrowserBack"), events)
 
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_WEST, 1))
         bridge.handle_event(self._ev(ec.EV_KEY, ec.BTN_WEST, 0))

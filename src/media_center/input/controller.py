@@ -55,6 +55,7 @@ class Controller(QObject):
         self.shortcut_open = False
         self.keyboard_active = False
         self.right_y = 0.0
+        self._scroll_axis = None
         self.pressed = set()
         self.dpad_buttons = {}
         self.dpad_pressed = set()
@@ -170,7 +171,14 @@ class Controller(QObject):
         self.blocked_keys = set(device.active_keys())
         self.blocked_axes.clear()
         ec = self.ecodes
-        for code in (ec.ABS_X, ec.ABS_Y, ec.ABS_RY):
+        if ec.ABS_RY in axes:
+            self._scroll_axis = ec.ABS_RY
+        elif hasattr(ec, "ABS_RZ") and ec.ABS_RZ in axes:
+            self._scroll_axis = ec.ABS_RZ
+        else:
+            self._scroll_axis = None
+        scroll_codes = (ec.ABS_X, ec.ABS_Y) + ((self._scroll_axis,) if self._scroll_axis is not None else ())
+        for code in scroll_codes:
             if code in axes and abs(self._axis_value(device, code)) > .35:
                 self.blocked_axes.add(code)
         for code in (ec.ABS_HAT0X, ec.ABS_HAT0Y):
@@ -313,8 +321,11 @@ class Controller(QObject):
                         self.axes["hat_x"] = event.value
                     elif event.code == self.ecodes.ABS_HAT0Y:
                         self.axes["hat_y"] = event.value
-                    elif event.code == self.ecodes.ABS_RY:
-                        self.right_y = self._axis_value(self.device, self.ecodes.ABS_RY)
+                    elif (
+                        (self._scroll_axis is not None and event.code == self._scroll_axis)
+                        or (self._scroll_axis is None and event.code in (self.ecodes.ABS_RY, getattr(self.ecodes, "ABS_RZ", -1)))
+                    ):
+                        self.right_y = self._axis_value(self.device, event.code)
         except BlockingIOError:
             pass
         except OSError as exc:

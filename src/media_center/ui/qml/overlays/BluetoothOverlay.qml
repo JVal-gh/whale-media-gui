@@ -13,6 +13,9 @@ Rectangle {
     property bool onActions: false
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
     property alias controller: bt
 
     signal closed()
@@ -209,7 +212,7 @@ Rectangle {
                             width: parent.width
                             height: px(58)
                             radius: px(12)
-                            color: focused ? "#252f43" : "#1b2330"
+                            color: focused ? root.activeFillColor : "#1b2330"
                             border.width: focused ? px(3) : px(1)
                             border.color: focused ? root.accentColor : "#303b4f"
 
@@ -271,7 +274,7 @@ Rectangle {
                         height: px(58)
                         radius: px(12)
                         opacity: disabled ? 0.45 : 1.0
-                        color: focused ? "#303e54" : "#1f2836"
+                        color: focused ? root.activeFillColor : "#1f2836"
                         border.width: focused ? px(3) : px(1)
                         border.color: focused ? root.accentColor : "#3a4659"
 
@@ -332,7 +335,7 @@ Rectangle {
                     width: px(200)
                     height: px(58)
                     radius: px(12)
-                    color: focused ? "#303e54" : "#1f2836"
+                    color: focused ? root.activeFillColor : "#1f2836"
                     border.width: focused ? px(3) : px(2)
                     border.color: focused ? root.accentColor : "#3a4659"
 

@@ -8,6 +8,9 @@ Rectangle {
 
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
+    property color activeFillColor: (typeof whale !== "undefined" && whale)
+        ? whale.activeFillColor
+        : Qt.rgba(root.accentColor.r * 0.35 + 0.12, root.accentColor.g * 0.35 + 0.14, root.accentColor.b * 0.35 + 0.18, 0.82)
     property alias text: kb.text
     property alias title: kb.title
     property alias controller: kb
@@ -135,8 +138,8 @@ Rectangle {
                         height: modelData.rowSpan * keyGrid.unitH + (modelData.rowSpan - 1) * keyGrid.gap
                         radius: px(10)
                         color: primary
-                               ? (focused ? "#3b5998" : "#28406b")
-                               : (focused ? "#303e54" : (actionKey ? "#252e3c" : "#1e2736"))
+                               ? (focused ? root.activeFillColor : "#28406b")
+                               : (focused ? root.activeFillColor : (actionKey ? "#252e3c" : "#1e2736"))
                         border.width: focused ? px(3) : px(1)
                         border.color: focused ? root.accentColor : "#3a4659"
 
