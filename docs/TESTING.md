@@ -11,6 +11,7 @@ PYTHONPATH=src python3 tools/test-x11-layer.py
 PYTHONPATH=src python3 tools/test-qml-views.py
 PYTHONPATH=src python3 tools/test-system-layer.py
 PYTHONPATH=src python3 tools/test-responsive-metrics.py
+PYTHONPATH=src python3 tools/test-updater.py
 for mode in classic quick; do
     PYTHONPATH=src python3 tools/test-ui-stability.py "$mode" || break
 done

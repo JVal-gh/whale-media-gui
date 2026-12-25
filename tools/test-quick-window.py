@@ -114,16 +114,45 @@ class QuickWindowTests(unittest.TestCase):
             act_mock.assert_not_called()
         self.assertEqual(whale.selectedIndex, 1)
 
-        # Classic: header dx>0 advances and wraps from 5 -> tile 0; dy>0 from 5 -> last tile.
+        # Classic: header dx>0 advances and wraps from 4 -> tile 0; dy>0 from 4 -> last tile.
         window.apply_theme("classic")
-        window._set_header(4)
+        header = root.findChild(object, "systemHeader")
+        self.assertIsNotNone(header)
+        header_actions = header.property("actions")
+        if hasattr(header_actions, "toVariant"):
+            header_actions = header_actions.toVariant()
+        self.assertEqual(list(header_actions), ["options", "close", "sleep", "reboot", "poweroff"])
+
+        # When dropdown item 1 is selected, gear button 0 keeps a darker accent distinct from active item 1.
+        window._set_header(1)
+        wait(220)
+        def _find_visual(node, target_name):
+            if node.objectName() == target_name:
+                return node
+            for child in node.childItems():
+                found = _find_visual(child, target_name)
+                if found is not None:
+                    return found
+            return None
+
+        gear_slot = _find_visual(header, "headerAction0")
+        close_slot = _find_visual(header, "headerAction1")
+        gear_btn = _find_visual(header, "headerButton0")
+        close_btn = _find_visual(header, "headerButton1")
+        self.assertIsNotNone(gear_btn)
+        self.assertIsNotNone(close_btn)
+        self.assertTrue(bool(gear_slot.property("expandedInactiveGear")))
+        self.assertTrue(bool(close_slot.property("active")))
+        self.assertNotEqual(gear_btn.property("color"), close_btn.property("color"))
+
+        window._set_header(3)
         window.move_focus(1, 0)
-        self.assertEqual(int(root.property("headerIndex")), 5)
+        self.assertEqual(int(root.property("headerIndex")), 4)
         window.move_focus(1, 0)
         self.assertEqual(int(root.property("headerIndex")), -1)
         self.assertEqual(whale.selectedIndex, 0)
 
-        window._set_header(5)
+        window._set_header(4)
         window.move_focus(0, 1)
         self.assertEqual(int(root.property("headerIndex")), -1)
         self.assertEqual(whale.selectedIndex, whale.tiles.count - 1)
@@ -132,12 +161,17 @@ class QuickWindowTests(unittest.TestCase):
         window = self._new_window("classic")
         root = window.rootObject()
 
-        # Options overlay
+        # Options overlay -> logoutRequested opens PowerConfirmationOverlay("logout")
         window.system_action("options")
         wait(60)
         item = window._overlay_item()
         self.assertIsNotNone(item)
         self.assertTrue(bool(root.property("overlayOpen")))
+        item.logoutRequested.emit()
+        wait(60)
+        logout_item = window._overlay_item()
+        self.assertIsNotNone(logout_item)
+        self.assertEqual(str(logout_item.property("action")), "logout")
         window.go_back()
         wait(60)
         self.assertFalse(bool(root.property("overlayOpen")))

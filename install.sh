@@ -127,6 +127,40 @@ stage=$(mktemp -d "$app/build.XXXXXXXX")
 mkdir "$stage/src"
 install -m 755 packaging/whale-login.sh "$stage/"
 tar -C src --exclude=__pycache__ --exclude=_qt_gl -cf - media_center | tar -C "$stage/src" -xf -
+if [[ -f pyproject.toml ]]; then
+    install -m 644 pyproject.toml "$stage/"
+fi
+/usr/bin/python3 - "$stage" <<'PY'
+from datetime import datetime, timezone
+import hashlib, json, sys, tomllib
+from pathlib import Path
+stage = Path(sys.argv[1])
+repo = Path.cwd()
+version = ""
+pyproject = repo / "pyproject.toml"
+if pyproject.is_file():
+    version = str(tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("version", "")).strip()
+tracked = (
+    "install.sh",
+    "packaging/70-whale-xbox.rules",
+    "packaging/72-whale-uinput.rules",
+    "packaging/systemd/whale-controller-monitor.service",
+)
+hashes = {}
+for rel in tracked:
+    path = repo / rel
+    if path.is_file():
+        hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+meta = {
+    "version": version,
+    "ref": f"v{version}" if version else "",
+    "commit": "",
+    "channel": "install",
+    "installed_at": datetime.now(timezone.utc).isoformat(),
+    "system_files_sha256": hashes,
+}
+(stage / "release.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+PY
 if [[ ! -e $config ]]; then
     /usr/bin/python3 - "$config" <<'PY'
 import sys, tomllib

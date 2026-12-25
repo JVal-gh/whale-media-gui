@@ -6,13 +6,22 @@ import os
 from pathlib import Path
 import re
 
-from PySide6.QtCore import Property, QObject, QSettings, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSettings, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtQml import qmlRegisterType
 
 from ..handoff import X11_FAILSAFE_ENV
 from ..input.mapping import load_mapping
 from ..services.display_sleep import SCREEN_SLEEP_OPTIONS, normalize_screen_sleep_minutes
+from ..services.updater import (
+    DEFAULT_BRANCH,
+    DEFAULT_CHANNEL,
+    DEFAULT_REPO,
+    apply_update,
+    check_for_updates,
+    detect_install_layout,
+    rollback_to_previous,
+)
 from .accent import COLORS, accent_color
 from .keyboard_backend import KeyboardBackend
 
@@ -264,6 +273,8 @@ class QmlOptionsController(QObject):
     rendererLabelChanged = Signal()
     mappingEntriesChanged = Signal()
     mountPointsChanged = Signal()
+    updateStateChanged = Signal()
+    _updateTaskFinished = Signal(str, object)
 
     themeApplied = Signal(str)
     languageApplied = Signal(str)
@@ -277,6 +288,7 @@ class QmlOptionsController(QObject):
     resyncRequested = Signal()
     volumeConfigRequested = Signal()
     failsafeToggled = Signal()
+    updateRestartRequested = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -309,6 +321,24 @@ class QmlOptionsController(QObject):
         self._renderer_label = "Qt Quick"
         self._mapping_entries = [{"control": e["control"], "description": e["description"]} for e in load_mapping()]
         self._mount_points: list[str] = []
+        self._update_repo = DEFAULT_REPO
+        self._update_channel = DEFAULT_CHANNEL
+        self._update_branch = DEFAULT_BRANCH
+        self._installed_version = ""
+        self._previous_version = ""
+        self._has_rollback = False
+        self._can_update = False
+        self._update_blocked_reason = ""
+        self._update_available = False
+        self._available_version = ""
+        self._update_system_warning = ""
+        self._update_busy = False
+        self._update_busy_text = ""
+        self._update_status_text = ""
+        self._update_error_text = ""
+        self._last_update_check = None
+        self._updateTaskFinished.connect(self._on_update_task_finished, Qt.ConnectionType.QueuedConnection)
+        self.refreshUpdateInfo()
 
     def _settings(self) -> QSettings:
         return QSettings("MediaCenter", "MediaCenterUI")
@@ -540,6 +570,10 @@ class QmlOptionsController(QObject):
         if failsafe != self._x11_failsafe:
             self._x11_failsafe = failsafe
             self.x11FailsafeChanged.emit()
+
+        channel = str(settings.value("updates/channel", DEFAULT_CHANNEL) or DEFAULT_CHANNEL)
+        self._update_channel = "branch" if channel == "branch" else "releases"
+        self.refreshUpdateInfo()
 
     @Slot()
     def refreshMounts(self) -> None:
@@ -803,6 +837,188 @@ class QmlOptionsController(QObject):
     @Slot()
     def toggleFailsafe(self) -> None:
         self.failsafeToggled.emit()
+
+    # --- Updater / Rollback ---
+
+    @Property(str, notify=updateStateChanged)
+    def installedVersion(self) -> str:
+        return self._installed_version
+
+    @Property(str, notify=updateStateChanged)
+    def previousVersion(self) -> str:
+        return self._previous_version
+
+    @Property(bool, notify=updateStateChanged)
+    def hasRollback(self) -> bool:
+        return self._has_rollback
+
+    @Property(bool, notify=updateStateChanged)
+    def canUpdate(self) -> bool:
+        return self._can_update
+
+    @Property(str, notify=updateStateChanged)
+    def updateBlockedReason(self) -> str:
+        return self._update_blocked_reason
+
+    @Property(str, notify=updateStateChanged)
+    def updateChannel(self) -> str:
+        return self._update_channel
+
+    @Property(str, notify=updateStateChanged)
+    def updateBranch(self) -> str:
+        return self._update_branch
+
+    @Property(bool, notify=updateStateChanged)
+    def updateAvailable(self) -> bool:
+        return self._update_available
+
+    @Property(str, notify=updateStateChanged)
+    def availableVersion(self) -> str:
+        return self._available_version
+
+    @Property(str, notify=updateStateChanged)
+    def updateSystemWarning(self) -> str:
+        return self._update_system_warning
+
+    @Property(bool, notify=updateStateChanged)
+    def updateBusy(self) -> bool:
+        return self._update_busy
+
+    @Property(str, notify=updateStateChanged)
+    def updateBusyText(self) -> str:
+        return self._update_busy_text
+
+    @Property(str, notify=updateStateChanged)
+    def updateStatusText(self) -> str:
+        return self._update_status_text
+
+    @Property(str, notify=updateStateChanged)
+    def updateErrorText(self) -> str:
+        return self._update_error_text
+
+    @Slot()
+    def refreshUpdateInfo(self) -> None:
+        layout = detect_install_layout()
+        self._installed_version = layout.installed_version
+        self._previous_version = layout.previous_version
+        self._has_rollback = layout.has_rollback
+        self._can_update = layout.can_update
+        self._update_blocked_reason = layout.blocked_reason
+        self.updateStateChanged.emit()
+
+    @Slot()
+    def toggleUpdateChannel(self) -> None:
+        if self._update_busy:
+            return
+        self._update_channel = "branch" if self._update_channel == "releases" else "releases"
+        self._update_available = False
+        self._available_version = ""
+        self._last_update_check = None
+        self._update_system_warning = ""
+        self._update_status_text = (
+            f"Canal cambiado a rama {self._update_branch}."
+            if self._update_channel == "branch"
+            else "Canal cambiado a releases (tags v*)."
+        )
+        self._update_error_text = ""
+        self._save_value("updates/channel", self._update_channel)
+        self.updateStateChanged.emit()
+
+    def _run_update_task(self, kind: str, busy_text: str, worker) -> None:
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self._update_busy_text = busy_text
+        self._update_error_text = ""
+        self.updateStateChanged.emit()
+
+        def run():
+            try:
+                result = worker()
+            except Exception as error:
+                result = error
+            try:
+                self._updateTaskFinished.emit(kind, result)
+            except RuntimeError:
+                pass
+
+        QThreadPool.globalInstance().start(run)
+
+    @Slot()
+    def checkForUpdates(self) -> None:
+        repo = self._update_repo
+        channel = self._update_channel
+        branch = self._update_branch
+        self._run_update_task(
+            "check",
+            "Comprobando actualizaciones…",
+            lambda: check_for_updates(repo=repo, channel=channel, branch=branch),
+        )
+
+    @Slot()
+    def applyUpdate(self) -> None:
+        if self._last_update_check is None or not self._update_available:
+            self._update_error_text = "Primero busca una actualización disponible."
+            self.updateStateChanged.emit()
+            return
+        check = self._last_update_check
+        channel = self._update_channel
+        self._run_update_task(
+            "apply",
+            f"Descargando y validando {check.available_version or check.ref}…",
+            lambda: apply_update(check, channel=channel),
+        )
+
+    @Slot()
+    def rollbackUpdate(self) -> None:
+        if not self._has_rollback:
+            self._update_error_text = "No hay una versión anterior disponible."
+            self.updateStateChanged.emit()
+            return
+        self._run_update_task(
+            "rollback",
+            "Restaurando la versión anterior…",
+            lambda: rollback_to_previous(auto=False),
+        )
+
+    @Slot(str, object)
+    def _on_update_task_finished(self, kind: str, result: object) -> None:
+        self._update_busy = False
+        self._update_busy_text = ""
+        if isinstance(result, Exception):
+            self._update_error_text = f"Error inesperado: {result}"
+            self.updateStateChanged.emit()
+            return
+
+        if kind == "check":
+            if result.ok:
+                self._last_update_check = result
+                self._update_available = bool(result.update_available)
+                self._available_version = str(result.available_version or "")
+                self._update_system_warning = str(result.system_warning or "")
+                self._update_status_text = str(result.message or "")
+                self._update_error_text = ""
+            else:
+                self._last_update_check = None
+                self._update_available = False
+                self._available_version = ""
+                self._update_error_text = str(result.message or "No se pudo comprobar actualizaciones.")
+            self.refreshUpdateInfo()
+            return
+
+        if kind in ("apply", "rollback"):
+            if result.ok:
+                self._update_available = False
+                self._available_version = ""
+                self._last_update_check = None
+                self._update_system_warning = str(getattr(result, "system_warning", "") or "")
+                self._update_status_text = str(result.message or "")
+                self._update_error_text = ""
+                self.refreshUpdateInfo()
+                self.updateRestartRequested.emit()
+            else:
+                self._update_error_text = str(result.message or "Operación no completada.")
+                self.refreshUpdateInfo()
 
 
 def register_overlay_qml_types() -> None:

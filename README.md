@@ -8,6 +8,8 @@
 
 [Version 0.0.13](CHANGELOG.md#v0013) integrates `labwc` + `kiosk_bar` + WPE/Cog (`--web-kiosk`), fixes the last black frame on supervised handoff, freezes QML carousel motion while suspended, and loads the About page on demand.
 
+[Version 0.0.14.3](CHANGELOG.md#v00143) adds an in-UI repository updater (`⚙` → Updates) with pre-validation, atomic switching (`current`/`previous` or `rollback/previous`), always-available offline rollback and automatic supervisor rollback on failed boot, moves **Cerrar sesión** (`logout`) into Options, and styles the expanded `⚙` button with a darker accent shade distinct from the focused dropdown item.
+
 [Version 0.0.14.2](CHANGELOG.md#v00142) fixes the Qt Quick OpenGL GIL deadlock (`QSG_RENDER_LOOP=basic`), resolves post-QML-migration bugs (Wayland physical keyboard focus, bottom-right controller widget, vertically centered carousel, gear menu animations with dynamic accent color, continuous 24×17 RGB/HEX color picker, volume configurator launch, and `QSettings`/tile persistence), redesigns multi-option menus, and adds Cog web zoom (`Ctrl+equal`/`minus`/`0`), Moonlight HiDPI scaling (`1.35x` default), and per-theme particle sizing (`50%`–`500%`) with hold-to-repeat and prerender confirmation/progress.
 
 [Version 0.0.14.1](CHANGELOG.md#v00141) switches the default host to pure `QQuickWindow` (`QuickWindow` on `QGuiApplication`, `--legacy-window` retained temporarily) with QML background/particles (`Whale.Background 1.0`), self-contained QML overlays (`Whale.Overlays 1.0`), zero `QtWidgets`/`QtQuickWidgets` loaded at default startup, and full focus/sleep/handoff/`SIGUSR1` parity verified on Windows and NUC.

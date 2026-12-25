@@ -21,6 +21,11 @@ DEFAULTS: dict[str, Any] = {
         "poweroff": ["/usr/bin/systemctl", "poweroff"],
         "reboot": ["/usr/bin/systemctl", "reboot"],
     },
+    "updates": {
+        "repo": "JVal-gh/whale-media-gui",
+        "channel": "releases",
+        "branch": "refactor/stability",
+    },
 }
 
 

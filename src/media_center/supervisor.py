@@ -22,12 +22,13 @@ import time
 from .drm_hotplug import DrmHotplugMonitor, reset_drm_outputs
 from .config import DEFAULT_MOONLIGHT_UI_SCALE, load_config, moonlight_ui_scale
 from .handoff import (
-    ACTIONS_ENV, CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS,
+    ACTIONS_ENV, AUTO_ROLLBACK_NOTICE_ENV, CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS,
     MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
     PHYSICAL_OUTPUT_BUSY_STATUS, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_FROM_FAILSAFE_STATUS, RETURN_TILE_ENV,
-    SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
+    SUPERVISED_ENV, UPDATE_RESTART_STATUS, X11_FAILSAFE_ENV, X11_RECOVERY_ENV, controller_policy,
 )
 from .services.kiosk import extract_kiosk_url, wpe_kiosk_launch
+from .services.updater import detect_install_layout, handle_failed_boot
 from .session_processes import SessionCleanupFailed, session_descendants
 from .xfce_session import XfceSession
 
@@ -43,7 +44,7 @@ PHYSICAL_LOCK_PATH = Path("/run/lock/whale-eglfs.lock")
 SUPERVISOR_LOG_MAX_BYTES = 2 * 1024 * 1024
 LIGHTDM_START_TIMEOUT = 20
 _WHALE_INTERNAL_ENV = (
-    ACTIONS_ENV, CONTROLLER_POLICY_ENV, READY_FD_ENV, REQUEST_PATH_ENV,
+    ACTIONS_ENV, AUTO_ROLLBACK_NOTICE_ENV, CONTROLLER_POLICY_ENV, READY_FD_ENV, REQUEST_PATH_ENV,
     RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV, RETURN_TILE_ENV,
     SUPERVISED_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
@@ -389,7 +390,7 @@ def supervise(
     if result == 0:
         LOG.info("%s exited normally", label)
         return 0
-    if result == handoff_status or result == RESTART_EXIT_STATUS:
+    if result == handoff_status or result == RESTART_EXIT_STATUS or result == UPDATE_RESTART_STATUS:
         LOG.info("%s requested a session handoff", label)
         return result
     if result == DRM_HOTPLUG_RESTART_STATUS:
@@ -400,6 +401,16 @@ def supervise(
         return 128 - result
     LOG.error("%s exited with status %s", label, result)
     return result
+
+
+def _refresh_pythonpath_for_layout(child_env: dict[str, str]) -> None:
+    layout = detect_install_layout()
+    if layout.current_src is None or not layout.current_src.is_dir():
+        return
+    src_str = str(layout.current_src)
+    existing = child_env.get("PYTHONPATH", "")
+    parts = [p for p in existing.split(os.pathsep) if p and p != src_str]
+    child_env["PYTHONPATH"] = os.pathsep.join([src_str, *parts])
 
 
 def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False, **options) -> int:
@@ -416,16 +427,33 @@ def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False
         if directory is not None:
             child_env[RESTART_FOCUS_PATH_ENV] = str(Path(directory) / "focus.json")
         restart_timestamps: list[float] = []
+        handoff_status = options.get("handoff_status")
         while True:
             rotate_native_output_log()
             if _SILENT_CONSOLE_ACTIVE:
                 clear_native_console()
             monitor_ctx = DrmHotplugMonitor() if watch_drm_hotplug else nullcontext()
-            with monitor_ctx as hotplug_monitor:
-                result = supervise(
-                    command, label, env=child_env, hotplug_monitor=hotplug_monitor, **options
-                )
-            if result not in (DRM_HOTPLUG_RESTART_STATUS, RESTART_EXIT_STATUS):
+            try:
+                with monitor_ctx as hotplug_monitor:
+                    result = supervise(
+                        command, label, env=child_env, hotplug_monitor=hotplug_monitor, **options
+                    )
+            except StartupFailed:
+                reverted, notice = handle_failed_boot()
+                if reverted:
+                    LOG.warning("%s failed to start after update; %s", label, notice)
+                    _refresh_pythonpath_for_layout(child_env)
+                    child_env[AUTO_ROLLBACK_NOTICE_ENV] = notice
+                    continue
+                raise
+            if result not in (DRM_HOTPLUG_RESTART_STATUS, RESTART_EXIT_STATUS, UPDATE_RESTART_STATUS):
+                if result not in (0, handoff_status):
+                    reverted, notice = handle_failed_boot()
+                    if reverted:
+                        LOG.warning("%s exited with status %s after update; %s", label, result, notice)
+                        _refresh_pythonpath_for_layout(child_env)
+                        child_env[AUTO_ROLLBACK_NOTICE_ENV] = notice
+                        continue
                 return result
             now = time.monotonic()
             restart_timestamps = [t for t in restart_timestamps if now - t <= RESTART_LOOP_WINDOW]
@@ -441,6 +469,10 @@ def supervise_whale(command, label, *, env=None, watch_drm_hotplug: bool = False
             if result == DRM_HOTPLUG_RESTART_STATUS:
                 LOG.info("Resetting DRM outputs before restarting %s", label)
                 reset_drm_outputs()
+                continue
+            if result == UPDATE_RESTART_STATUS:
+                LOG.info("Restarting %s after update or rollback", label)
+                _refresh_pythonpath_for_layout(child_env)
                 continue
             LOG.info("Restarting %s after a settings change", label)
 

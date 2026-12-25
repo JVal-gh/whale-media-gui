@@ -12,9 +12,9 @@ from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtQuick import QQuickView
 
 from ..handoff import (
-    ACTIONS_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND,
+    ACTIONS_ENV, AUTO_ROLLBACK_NOTICE_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS, MOONLIGHT_COMMAND,
     REQUEST_PATH_ENV, RESTART_EXIT_STATUS, RESTART_FOCUS_PATH_ENV, RETURN_ERROR_ENV,
-    RETURN_TILE_ENV, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
+    RETURN_TILE_ENV, UPDATE_RESTART_STATUS, X11_FAILSAFE_ENV, X11_RECOVERY_ENV,
 )
 from ..input.controller import Controller
 from ..services.applications import ApplicationService
@@ -22,6 +22,7 @@ from ..services.display_sleep import normalize_screen_sleep_minutes, set_display
 from ..services.identity import xbox_battery
 from ..services.kiosk import extract_kiosk_url, is_firefox_web_command, wpe_kiosk_launch
 from ..services.query import BackgroundQuery
+from ..services.updater import confirm_boot_ok
 from ..services.tile_catalog import (
     TileRevisionConflict, _save_json, carousel_order_path, load_tile_catalog,
     parse_carousel_order, save_carousel_order, save_tile_editor,
@@ -191,20 +192,20 @@ class QuickWindow(QQuickView):
                     self._set_header(-1)
                 elif dx > 0:
                     return
-                elif dy > 0 and header == 5:
+                elif dy > 0 and header == 4:
                     self._set_header(-1)
                 elif dy:
-                    self._set_header(max(0, min(5, header + dy)))
+                    self._set_header(max(0, min(4, header + dy)))
             else:
                 if dx < 0:
                     self._set_header(-1)
                 elif dx > 0:
-                    if header == 5:
+                    if header == 4:
                         self.select_tile(0)
                     else:
                         self._set_header(header + 1)
                 elif dy > 0:
-                    if header == 5:
+                    if header == 4:
                         if count:
                             self.select_tile(count - 1)
                     else:
@@ -220,7 +221,7 @@ class QuickWindow(QQuickView):
         target = old + dx
         if not 0 <= target < count:
             if whale.activeTheme == "classic":
-                self._set_header(0 if dx > 0 else 5)
+                self._set_header(0 if dx > 0 else 4)
         elif whale.reordering and whale.move_tile(old, target):
             try:
                 ids = [self.tile_catalog[i]["id"] for i in whale.tiles.ordered_app_indices()]
@@ -255,7 +256,7 @@ class QuickWindow(QQuickView):
                 return
             self.activate_tile(self.whale_controller.selectedIndex)
         else:
-            self.system_action(("options", "close", "logout", "sleep", "reboot", "poweroff")[index])
+            self.system_action(("options", "close", "sleep", "reboot", "poweroff")[index])
 
     def activate_tile(self, index):
         if self.exit_status is not None or self.external_active:
@@ -372,6 +373,10 @@ class QuickWindow(QQuickView):
                 options_ctrl.loadFromSettings()
         if options_ctrl is not None and hasattr(options_ctrl, "particleScaleApplied"):
             options_ctrl.particleScaleApplied.connect(self._apply_particle_scale)
+        if options_ctrl is not None and hasattr(options_ctrl, "updateRestartRequested"):
+            options_ctrl.updateRestartRequested.connect(lambda: self.restart_interface(UPDATE_RESTART_STATUS))
+        elif hasattr(item, "updateRestartRequested"):
+            item.updateRestartRequested.connect(lambda: self.restart_interface(UPDATE_RESTART_STATUS))
         if hasattr(item, "confirmed"):
             item.confirmed.connect(self.perform_confirmed_action)
         for sig_name in ("closed", "cancelled", "finished"):
@@ -396,6 +401,8 @@ class QuickWindow(QQuickView):
             item.volumeConfigRequested.connect(self._open_volume_configurator)
         if hasattr(item, "failsafeToggled"):
             item.failsafeToggled.connect(self._toggle_x11_failsafe)
+        if hasattr(item, "logoutRequested"):
+            item.logoutRequested.connect(lambda: self.system_action("logout"))
         if hasattr(item, "loadTiles") and hasattr(item, "saveRequested"):
             item.loadTiles(self.tile_catalog)
             item.saveRequested.connect(self._save_managed_tiles)
@@ -681,7 +688,11 @@ class QuickWindow(QQuickView):
         index = self.whale_controller.tiles.row_for_tile_id(tile_id)
         if index >= 0:
             self.select_tile(index)
-        if os.environ.get(X11_RECOVERY_ENV) == "1":
+        confirm_boot_ok()
+        rollback_notice = os.environ.pop(AUTO_ROLLBACK_NOTICE_ENV, None)
+        if rollback_notice:
+            self.show_runtime_notice(rollback_notice, 8000)
+        elif os.environ.get(X11_RECOVERY_ENV) == "1":
             self.show_runtime_notice("EGLFS no pudo iniciar. Whale está en modo X11.", 8000)
         elif os.environ.get(RETURN_ERROR_ENV):
             self.show_runtime_notice("No se pudo completar el cambio de sesión.", 8000)

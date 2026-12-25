@@ -1,5 +1,29 @@
 # Changelog / Historial
 
+## v0.0.14.3
+
+### English
+
+- **In-UI repository updater and mandatory rollback (`⚙` → Updates):**
+  - Add pure-stdlib `services/updater.py` supporting `install.sh` symlink slots (`current`/`previous`), direct folder installs (`rollback/previous`), and read-only Git checkout detection; checks GitHub releases/tags (`v*`) or configurable branch (`refactor/stability`), extracts `.tar.gz` safely, detects system-file hash changes (`install.sh`, udev, systemd), pre-validates (`compileall` + imports) before atomic switch, and writes `release.json` + `pending_boot.json`.
+  - Integrate automatic rollback on failed boot in `supervisor.py` (`UPDATE_RESTART_STATUS = 46`, `_refresh_pythonpath_for_layout`, `handle_failed_boot`) and boot confirmation/notice in `quick_window.py` (`confirm_boot_ok`, `WHALE_AUTO_ROLLBACK_NOTICE`).
+  - Add the **Actualizaciones** subpage, confirmation modal, busy overlay, and always-visible offline rollback action in `ThemeOptionsOverlay.qml` + `QmlOptionsController`, plus `release.json` generation in `install.sh`.
+- **Header & gear menu polish:**
+  - Move **Cerrar sesión** (`logout`, `⇥`) from the `⚙` header dropdown into `ThemeOptionsOverlay.qml` (5 actions remain in `SystemHeader.qml`: `⚙`, `×`, `☽`, `↻`, `⏻`).
+  - Style the expanded `⚙` button with a darker shade of the active accent color (`expandedInactiveGear`) when focus/hover is on a dropdown item, keeping a clear visual distinction from the selected action.
+- **Verification:** Windows (`offscreen`/`software`) `test-updater.py` (OK), `test-quick-window.py` (**12/12**), `test-qml-overlays.py` (**9/9**), `test-qml-views.py` (**8/8**), `test-system-layer.py` (**5/5**), `test-x11-layer.py` (**10/10**), `test-display-sleep.py` (**4/4**); NUC isolated `bash -n install.sh` and `test-updater.py` (**7/7**, including symlink atomic switch + rollback).
+
+### Español
+
+- **Actualizador integrado en la UI (`⚙` → Actualizaciones) con rollback obligatorio:**
+  - Añade `services/updater.py` (solo biblioteca estándar) compatible con symlinks `current`/`previous` de `install.sh`, instalaciones directas (`rollback/previous`) y detección de repositorios Git de desarrollo en solo lectura; consulta releases/tags (`v*`) o rama configurable (`refactor/stability`), extrae `.tar.gz` de forma segura, avisa ante cambios en archivos de sistema (`install.sh`, udev, systemd), prevalida (`compileall` + importaciones) antes de conmutar atómicamente y escribe `release.json` + `pending_boot.json`.
+  - Integra auto-rollback ante fallo de arranque en `supervisor.py` (`UPDATE_RESTART_STATUS = 46`, `_refresh_pythonpath_for_layout`, `handle_failed_boot`) y confirmación de arranque / aviso en `quick_window.py` (`confirm_boot_ok`, `WHALE_AUTO_ROLLBACK_NOTICE`).
+  - Añade la subpágina **Actualizaciones**, modal de confirmación, overlay de progreso y botón permanente de rollback offline en `ThemeOptionsOverlay.qml` + `QmlOptionsController`, además de escribir `release.json` en `install.sh`.
+- **Ajustes del menú engranaje (`⚙`):**
+  - Mueve **Cerrar sesión** (`logout`, `⇥`) del desplegable de `⚙` a Ajustes (`ThemeOptionsOverlay.qml`), dejando 5 acciones en `SystemHeader.qml` (`⚙`, `×`, `☽`, `↻`, `⏻`).
+  - Mantiene el botón `⚙` con un tono más oscuro del color de acento (`expandedInactiveGear`) cuando el menú está desplegado y la selección está en otra opción, diferenciándolo claramente del botón activo.
+- **Verificación:** Windows (`offscreen`/`software`) `test-updater.py` (OK), `test-quick-window.py` (**12/12**), `test-qml-overlays.py` (**9/9**), `test-qml-views.py` (**8/8**), `test-system-layer.py` (**5/5**), `test-x11-layer.py` (**10/10**), `test-display-sleep.py` (**4/4**); NUC aislado `bash -n install.sh` y `test-updater.py` (**7/7**, incluyendo conmutación atómica por symlinks + rollback).
+
 ## v0.0.14.2
 
 ### English

@@ -4,6 +4,7 @@ Actualiza esta tabla al iniciar, cerrar, bloquear o descartar una tarea. Cada ag
 
 | Tarea | Tipo | Agente | Estado | Nota |
 |---|---|---|---|---|
+| Actualización desde el repo en la UI (`⚙`) con rollback manual y automático | feature | Gemini/Antigravity | done | Creado `services/updater.py` (stdlib, modos `symlink`/`direct`/`readonly`, tags/releases + canal rama, extracción segura, prevalidación `py_compile`/import, `release.json`, `pending_boot.json`, rollback manual offline y auto-rollback). Integrado en `supervisor.py` (`UPDATE_RESTART_STATUS = 46`, `_refresh_pythonpath_for_layout`, auto-rollback en `StartupFailed`/salida anómala), `quick_window.py` (`confirm_boot_ok`, aviso de auto-rollback), `qml_overlays.py` (`QmlOptionsController`), `ThemeOptionsOverlay.qml` (página `updates`, modal de confirmación y overlay de progreso) e `install.sh` (`release.json`). OK Windows (`offscreen`/`software`): `test-updater.py` (6/6 + skip symlink OS), `test-qml-overlays.py` (9/9), `test-quick-window.py` (12/12), `test-qml-views.py` (8/8), `test-system-layer.py` (5/5), `test-x11-layer.py` (10/10), `test-display-sleep.py` (4/4). OK NUC (`/tmp/whale-updater-test`, limpiado): `bash -n install.sh` y `test-updater.py` (7/7 incluyendo `symlink layout`). Pendiente despliegue/commit/push tras confirmación. |
 | Hacer persistente el zoom de las webs en Cog entre cierres del navegador | feature | sin asignar | planned | Solicitado por el usuario para revisar más adelante: conservar el nivel de zoom ajustado en las webs de Cog al cerrar y volver a abrir el navegador. |
 | Botón A del mando Xbox no funciona como clic izquierdo | bug | sin asignar | planned | Reportado por el usuario para revisar más adelante: al pulsar A en el mando de Xbox no funciona como clic izquierdo. |
 | Validar bloque 2 (mando Xbox en Cog con `uinput`) | testing | Gemini/Antigravity | planned | Desplegado en `~/whale-native/src` (respaldo `whale-kiosk-menu-backup-20261224-0945`), `uinput` activo. OK: 17/17 overlay, 39/39 handoff. Pendiente mando real en TV (`labwc`/`cog` y `xfwm4`). |
@@ -17,4 +18,4 @@ Actualiza esta tabla al iniciar, cerrar, bloquear o descartar una tarea. Cada ag
 
 ## Estado actual
 
-Rama `refactor/stability` en `v0.0.14.2`. Desplegado en `/home/user/whale-native/src/media_center/` (respaldos `whale-bugs*-backup-20261225/`). Pendiente validación física en TV y tareas planificadas arriba.
+Rama `refactor/stability` en `v0.0.14.3`. Pendiente validación física en TV y tareas planificadas arriba.

@@ -24,6 +24,8 @@ Rectangle {
     property int snapshotPalette: -1
     property int particleFocusSide: 1
     property int prerenderConfirmIndex: 1
+    property string updateConfirmMode: ""
+    property int updateConfirmIndex: 1
     property real particleHoldDelta: 0.0
     property bool particleHoldInitial: true
     property bool _syncingColorFields: false
@@ -40,6 +42,8 @@ Rectangle {
     signal resyncRequested()
     signal volumeConfigRequested()
     signal failsafeToggled()
+    signal logoutRequested()
+    signal updateRestartRequested()
 
     readonly property var optionItems: [
         { id: "interface", icon: "◈", title: "Interfaz", desc: "Temas y color de acento" },
@@ -51,7 +55,9 @@ Rectangle {
         { id: "about", icon: "?", title: "Acerca de", desc: "Información de Whale Media GUI" },
         { id: "failsafe", icon: "↻", title: opts.x11Failsafe ? "Volver a Whale" : "Modo seguro X11", desc: opts.x11Failsafe ? "Volver al modo original" : "Forzar el modo X11-Fallback" },
         { id: "screen_sleep", icon: "☽", title: "Pantalla", desc: "Apagado automático de pantalla" },
-        { id: "keyboard", icon: "⌨", title: "Teclado", desc: "Comportamiento del teclado en pantalla" }
+        { id: "keyboard", icon: "⌨", title: "Teclado", desc: "Comportamiento del teclado en pantalla" },
+        { id: "updates", icon: "⇣", title: "Actualizaciones", desc: "Actualizar desde el repo o volver atrás" },
+        { id: "logout", icon: "⇥", title: "Cerrar sesión", desc: "Cerrar la sesión del escritorio" }
     ]
 
     readonly property var interfaceItems: [
@@ -99,6 +105,7 @@ Rectangle {
         case "keyboard": return "Configura el comportamiento del teclado en pantalla"
         case "mapping": return "Consulta la asignación actual de controles"
         case "storage": return "Selecciona el punto de montaje que quieres mostrar en el menú"
+        case "updates": return "Comprueba nuevas versiones en el repositorio o revierte a la instalación anterior"
         case "about": return "Información de la aplicación y dependencias"
         default: return "Personaliza el centro multimedia"
         }
@@ -319,6 +326,10 @@ Rectangle {
             opts.refreshMounts()
         } else if (targetPage === "mapping") {
             opts.refreshMapping()
+        } else if (targetPage === "updates") {
+            updateConfirmMode = ""
+            updateConfirmIndex = 1
+            opts.refreshUpdateInfo()
         }
     }
 
@@ -333,6 +344,7 @@ Rectangle {
         case "keyboard": return "Teclado"
         case "mapping": return "Mapeo del mando"
         case "storage": return "Almacenamiento"
+        case "updates": return "Actualizaciones"
         case "about": return "Whale Media GUI"
         default: return "Opciones"
         }
@@ -347,6 +359,8 @@ Rectangle {
             volumeConfigRequested()
         } else if (id === "failsafe") {
             failsafeToggled()
+        } else if (id === "logout") {
+            logoutRequested()
         } else {
             openPage(id)
         }
@@ -376,11 +390,16 @@ Rectangle {
         if (page === "screen_sleep") return opts.screenSleepOptions.length + 1
         if (page === "storage") return opts.mountPoints.length + 2
         if (page === "mapping") return opts.mappingEntries.length
+        if (page === "updates") return 4
         return 0
     }
 
     function moveFocus(dx, dy) {
-        if (opts.prerendering) {
+        if (opts.prerendering || opts.updateBusy) {
+            return
+        }
+        if (updateConfirmMode !== "") {
+            if (dx !== 0) updateConfirmIndex = dx > 0 ? 1 : 0
             return
         }
         if (opts.prerenderConfirmVisible) {
@@ -443,7 +462,16 @@ Rectangle {
     }
 
     function activateFocused() {
-        if (opts.prerendering) {
+        if (opts.prerendering || opts.updateBusy) {
+            return
+        }
+        if (updateConfirmMode !== "") {
+            var mode = updateConfirmMode
+            updateConfirmMode = ""
+            if (updateConfirmIndex === 1) {
+                if (mode === "apply") opts.applyUpdate()
+                else if (mode === "rollback") opts.rollbackUpdate()
+            }
             return
         }
         if (opts.prerenderConfirmVisible) {
@@ -504,13 +532,29 @@ Rectangle {
             } else if (mountCount > 0) {
                 opts.saveStorage(opts.mountPoints[listIndex], opts.storageVisible)
             }
+        } else if (page === "updates") {
+            if (listIndex === 0) {
+                opts.checkForUpdates()
+            } else if (listIndex === 1 && opts.updateAvailable && opts.canUpdate) {
+                updateConfirmIndex = 1
+                updateConfirmMode = "apply"
+            } else if (listIndex === 2 && opts.hasRollback) {
+                updateConfirmIndex = 1
+                updateConfirmMode = "rollback"
+            } else if (listIndex === 3) {
+                opts.toggleUpdateChannel()
+            }
         } else if (page === "about" || page === "mapping") {
             goBack()
         }
     }
 
     function goBack() {
-        if (opts.prerendering) {
+        if (opts.prerendering || opts.updateBusy) {
+            return
+        }
+        if (updateConfirmMode !== "") {
+            updateConfirmMode = ""
             return
         }
         if (opts.prerenderConfirmVisible) {
@@ -545,6 +589,7 @@ Rectangle {
         onAccentApplied: colorHex => root.accentApplied(colorHex)
         onBackgroundApplied: (mode, path) => root.backgroundApplied(mode, path)
         onParticleScaleApplied: scale => root.particleScaleApplied(scale)
+        onUpdateRestartRequested: root.updateRestartRequested()
     }
 
     Timer {
@@ -1876,13 +1921,295 @@ Rectangle {
             }
         }
 
+        // Updates page
+        Column {
+            visible: root.page === "updates"
+            objectName: "updatesPage"
+            width: Math.min(parent.width, px(920))
+            spacing: px(12)
+
+            Rectangle {
+                width: parent.width
+                height: summaryCol.implicitHeight + px(28)
+                radius: px(14)
+                color: "#1b2432"
+                border.width: 1
+                border.color: "#30394a"
+
+                Column {
+                    id: summaryCol
+                    anchors.fill: parent
+                    anchors.margins: px(14)
+                    spacing: px(6)
+
+                    Row {
+                        width: parent.width
+                        spacing: px(24)
+
+                        Text {
+                            objectName: "installedVersionText"
+                            text: "Versión instalada: " + (opts.installedVersion !== "" ? ("v" + opts.installedVersion) : "desconocida")
+                            color: "#f6f7fb"
+                            font.pixelSize: px(18)
+                            font.bold: true
+                        }
+
+                        Text {
+                            objectName: "previousVersionText"
+                            text: "Anterior disponible: " + (opts.hasRollback ? (opts.previousVersion !== "" ? ("v" + opts.previousVersion) : "sí") : "ninguna")
+                            color: opts.hasRollback ? "#b9c8e8" : "#7e8a9e"
+                            font.pixelSize: px(16)
+                        }
+                    }
+
+                    Text {
+                        visible: !opts.canUpdate && opts.updateBlockedReason !== ""
+                        width: parent.width
+                        text: opts.updateBlockedReason
+                        color: "#f0c36d"
+                        font.pixelSize: px(15)
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        visible: opts.updateStatusText !== ""
+                        objectName: "updateStatusText"
+                        width: parent.width
+                        text: opts.updateStatusText
+                        color: "#9be0b5"
+                        font.pixelSize: px(15)
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        visible: opts.updateSystemWarning !== ""
+                        width: parent.width
+                        text: opts.updateSystemWarning
+                        color: "#f0c36d"
+                        font.pixelSize: px(14)
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        visible: opts.updateErrorText !== ""
+                        objectName: "updateErrorText"
+                        width: parent.width
+                        text: opts.updateErrorText
+                        color: "#ff9b9b"
+                        font.pixelSize: px(15)
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            // 0: Check for updates
+            Rectangle {
+                objectName: "updateCheckBtn"
+                readonly property bool focused: root.listIndex === 0
+                width: parent.width
+                height: px(64)
+                radius: px(12)
+                color: focused ? "#252f43" : "#1f2836"
+                border.width: focused ? px(3) : 1
+                border.color: focused ? root.accentColor : "#30394a"
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: px(18)
+                    anchors.right: parent.right
+                    anchors.rightMargin: px(18)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: px(2)
+
+                    Text {
+                        text: "Buscar actualizaciones"
+                        color: "#ffffff"
+                        font.pixelSize: px(19)
+                        font.bold: true
+                    }
+                    Text {
+                        text: "Consulta si hay una nueva versión en GitHub sin bloquear la interfaz"
+                        color: "#a9b3c5"
+                        font.pixelSize: px(14)
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onEntered: root.listIndex = 0
+                    onClicked: {
+                        root.listIndex = 0
+                        opts.checkForUpdates()
+                    }
+                }
+            }
+
+            // 1: Apply available update
+            Rectangle {
+                id: updateApplyBtn
+                objectName: "updateApplyBtn"
+                readonly property bool focused: root.listIndex === 1
+                readonly property bool enabledAction: opts.updateAvailable && opts.canUpdate
+                width: parent.width
+                height: px(64)
+                radius: px(12)
+                opacity: enabledAction ? 1.0 : 0.55
+                color: focused ? "#252f43" : "#1f2836"
+                border.width: focused ? px(3) : 1
+                border.color: focused ? root.accentColor : "#30394a"
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: px(18)
+                    anchors.right: parent.right
+                    anchors.rightMargin: px(18)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: px(2)
+
+                    Text {
+                        text: opts.updateAvailable
+                              ? ("Actualizar a " + opts.availableVersion)
+                              : "Actualizar versión"
+                        color: "#ffffff"
+                        font.pixelSize: px(19)
+                        font.bold: true
+                    }
+                    Text {
+                        text: updateApplyBtn.enabledAction
+                              ? "Descarga, valida sintaxis y conserva copia para rollback automático"
+                              : (!opts.canUpdate ? "No disponible en esta instalación" : "No hay ninguna actualización pendiente")
+                        color: "#a9b3c5"
+                        font.pixelSize: px(14)
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onEntered: root.listIndex = 1
+                    onClicked: {
+                        root.listIndex = 1
+                        if (parent.enabledAction) {
+                            root.updateConfirmIndex = 1
+                            root.updateConfirmMode = "apply"
+                        }
+                    }
+                }
+            }
+
+            // 2: Rollback to previous version (always visible)
+            Rectangle {
+                objectName: "updateRollbackBtn"
+                readonly property bool focused: root.listIndex === 2
+                width: parent.width
+                height: px(64)
+                radius: px(12)
+                opacity: opts.hasRollback ? 1.0 : 0.55
+                color: focused ? "#252f43" : "#1f2836"
+                border.width: focused ? px(3) : 1
+                border.color: focused ? root.accentColor : "#30394a"
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: px(18)
+                    anchors.right: parent.right
+                    anchors.rightMargin: px(18)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: px(2)
+
+                    Text {
+                        text: opts.hasRollback && opts.previousVersion !== ""
+                              ? ("Volver a la versión anterior (v" + opts.previousVersion + ")")
+                              : "Volver a la versión anterior"
+                        color: "#ffffff"
+                        font.pixelSize: px(19)
+                        font.bold: true
+                    }
+                    Text {
+                        text: opts.hasRollback
+                              ? "Restaura la instalación previa sin necesidad de conexión"
+                              : "Aún no hay una copia anterior guardada en este dispositivo"
+                        color: "#a9b3c5"
+                        font.pixelSize: px(14)
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onEntered: root.listIndex = 2
+                    onClicked: {
+                        root.listIndex = 2
+                        if (opts.hasRollback) {
+                            root.updateConfirmIndex = 1
+                            root.updateConfirmMode = "rollback"
+                        }
+                    }
+                }
+            }
+
+            // 3: Channel toggle
+            Rectangle {
+                objectName: "updateChannelBtn"
+                readonly property bool focused: root.listIndex === 3
+                width: parent.width
+                height: px(64)
+                radius: px(12)
+                color: focused ? "#252f43" : "#1f2836"
+                border.width: focused ? px(3) : 1
+                border.color: focused ? root.accentColor : "#30394a"
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: px(18)
+                    anchors.right: parent.right
+                    anchors.rightMargin: px(18)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: px(2)
+
+                    Text {
+                        text: opts.updateChannel === "branch"
+                              ? ("Canal: Rama " + opts.updateBranch)
+                              : "Canal: Releases (tags v*)"
+                        color: "#ffffff"
+                        font.pixelSize: px(19)
+                        font.bold: true
+                    }
+                    Text {
+                        text: "Pulsa para alternar entre versiones publicadas y la rama de desarrollo"
+                        color: "#a9b3c5"
+                        font.pixelSize: px(14)
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onEntered: root.listIndex = 3
+                    onClicked: {
+                        root.listIndex = 3
+                        opts.toggleUpdateChannel()
+                    }
+                }
+            }
+        }
+
         // About page
         Column {
             visible: root.page === "about"
             width: Math.min(parent.width, px(920))
             spacing: px(10)
 
-            Text { text: "Versión: 0.0.14.1"; color: "#f7f8fc"; font.pixelSize: px(22) }
+            Text { text: "Versión: " + (opts.installedVersion !== "" ? opts.installedVersion : "0.0.14.3"); color: "#f7f8fc"; font.pixelSize: px(22) }
             Text { text: "Creador: JVal-gh · Colaboración: Codex, Claude y Gemini/Antigravity"; color: "#dce3ef"; font.pixelSize: px(20) }
             Text { text: "Licencia: GPLv3"; color: "#dce3ef"; font.pixelSize: px(20) }
             Text { text: "Dependencias: Python 3.11+, PySide6, evdev, XFCE, BlueZ, systemd"; color: "#a9b3c5"; font.pixelSize: px(18) }
@@ -2050,6 +2377,159 @@ Rectangle {
                     text: Math.round(Math.max(0, Math.min(1, opts.prerenderProgress)) * 100) + "% completado"
                     color: "#c8d2e3"
                     font.pixelSize: px(16)
+                }
+            }
+        }
+    }
+
+    // Confirmation modal for applying an update or rolling back
+    Rectangle {
+        id: updateConfirmOverlay
+        objectName: "updateConfirmOverlay"
+        visible: root.updateConfirmMode !== ""
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.05, 0.08, 0.80)
+        z: 55
+
+        Rectangle {
+            width: Math.min(parent.width - px(96), px(580))
+            height: updConfirmCol.implicitHeight + px(56)
+            radius: px(18)
+            anchors.centerIn: parent
+            color: "#1b2432"
+            border.width: px(2)
+            border.color: root.accentColor
+
+            Column {
+                id: updConfirmCol
+                anchors.fill: parent
+                anchors.margins: px(28)
+                spacing: px(16)
+
+                Text {
+                    text: root.updateConfirmMode === "rollback"
+                          ? "Confirmar rollback"
+                          : "Confirmar actualización"
+                    color: "#f6f7fb"
+                    font.pixelSize: px(24)
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: root.updateConfirmMode === "rollback"
+                          ? ("Se restaurará la instalación anterior" + (opts.previousVersion !== "" ? (" (v" + opts.previousVersion + ")") : "") + " y Whale se reiniciará. Tus ajustes y tiles se conservan.")
+                          : ("Se instalará " + opts.availableVersion + " guardando copia de la versión actual para rollback y Whale se reiniciará.")
+                    color: "#c8d2e3"
+                    font.pixelSize: px(17)
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: px(14)
+
+                    Rectangle {
+                        id: updateCancelBtn
+                        objectName: "updateCancelBtn"
+                        readonly property bool focused: root.updateConfirmIndex === 0
+                        width: updCancelLbl.implicitWidth + px(36)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.accentTint(0.22) : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: updCancelLbl
+                            anchors.centerIn: parent
+                            text: "Cancelar"
+                            color: "#ffffff"
+                            font.pixelSize: px(17)
+                            font.bold: updateCancelBtn.focused
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.updateConfirmIndex = 0
+                            onClicked: root.updateConfirmMode = ""
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "updateAcceptBtn"
+                        readonly property bool focused: root.updateConfirmIndex === 1
+                        width: updAcceptLbl.implicitWidth + px(36)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.accentTint(0.32) : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: updAcceptLbl
+                            anchors.centerIn: parent
+                            text: "Aceptar"
+                            color: "#ffffff"
+                            font.pixelSize: px(17)
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.updateConfirmIndex = 1
+                            onClicked: {
+                                var mode = root.updateConfirmMode
+                                root.updateConfirmMode = ""
+                                if (mode === "apply") opts.applyUpdate()
+                                else if (mode === "rollback") opts.rollbackUpdate()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Busy overlay while checking, downloading, or rolling back
+    Rectangle {
+        id: updateBusyOverlay
+        objectName: "updateBusyOverlay"
+        visible: opts.updateBusy
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.05, 0.08, 0.84)
+        z: 65
+
+        Rectangle {
+            width: Math.min(parent.width - px(96), px(520))
+            height: updBusyCol.implicitHeight + px(56)
+            radius: px(18)
+            anchors.centerIn: parent
+            color: "#1b2432"
+            border.width: px(2)
+            border.color: root.accentColor
+
+            Column {
+                id: updBusyCol
+                anchors.fill: parent
+                anchors.margins: px(28)
+                spacing: px(12)
+
+                Text {
+                    text: "Actualizaciones"
+                    color: "#f6f7fb"
+                    font.pixelSize: px(22)
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: opts.updateBusyText !== "" ? opts.updateBusyText : "Procesando…"
+                    color: "#c8d2e3"
+                    font.pixelSize: px(17)
                 }
             }
         }

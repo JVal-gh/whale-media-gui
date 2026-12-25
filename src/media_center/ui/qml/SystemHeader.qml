@@ -5,9 +5,9 @@ Item {
     required property real scaleFactor
     property int selected: -1
     signal actionRequested(string action)
-    readonly property var actions: ["options", "close", "logout", "sleep", "reboot", "poweroff"]
-    readonly property var captions: ["Opciones", "Cerrar Media Center", "Cerrar sesión", "Suspender pantalla", "Reiniciar", "Apagar"]
-    readonly property var symbols: ["⚙", "×", "⇥", "☽", "↻", "⏻"]
+    readonly property var actions: ["options", "close", "sleep", "reboot", "poweroff"]
+    readonly property var captions: ["Opciones", "Cerrar Media Center", "Suspender pantalla", "Reiniciar", "Apagar"]
+    readonly property var symbols: ["⚙", "×", "☽", "↻", "⏻"]
     readonly property bool suspended: whale ? whale.suspended : false
     property int hoveredIndex: -1
     readonly property bool expanded: header.selected >= 0 || header.hoveredIndex >= 0 || controlsHover.hovered
@@ -147,7 +147,8 @@ Item {
                 readonly property bool focused: header.selected === index
                 readonly property bool hovered: mouse.containsMouse
                 readonly property bool active: focused || hovered
-                readonly property bool highlighted: active || (index === 0 && header.expanded)
+                readonly property bool expandedInactiveGear: index === 0 && header.expanded && !active
+                readonly property bool highlighted: active || expandedInactiveGear
 
                 objectName: "headerAction" + index
                 width: Math.round(60 * header.scaleFactor)
@@ -160,14 +161,20 @@ Item {
                     id: face
                     objectName: "headerButton" + slot.index
                     anchors.fill: parent
-                    anchors.margins: slot.highlighted ? 0 : Math.round(3 * header.scaleFactor)
+                    anchors.margins: slot.active
+                        ? 0
+                        : (slot.expandedInactiveGear ? Math.round(2 * header.scaleFactor) : Math.round(3 * header.scaleFactor))
                     transform: Translate {
                         y: slot.isDropdown ? Math.round((1.0 - slot.fadeValue) * -8 * header.scaleFactor) : 0
                     }
                     radius: Math.round(14 * header.scaleFactor)
-                    color: slot.highlighted ? metrics.activeFill : metrics.inactiveFill
-                    border.color: slot.highlighted ? metrics.accent : "#30394a"
-                    border.width: slot.highlighted
+                    color: slot.active
+                        ? metrics.activeFill
+                        : (slot.expandedInactiveGear ? Qt.darker(metrics.activeFill, 1.45) : metrics.inactiveFill)
+                    border.color: slot.active
+                        ? metrics.accent
+                        : (slot.expandedInactiveGear ? Qt.darker(metrics.accent, 1.7) : "#30394a")
+                    border.width: slot.active
                         ? Math.max(2, Math.round(3 * header.scaleFactor))
                         : Math.max(1, Math.round(2 * header.scaleFactor))
 
@@ -179,7 +186,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         text: header.symbols[slot.index]
-                        color: slot.highlighted ? "#ffffff" : "#eef1f7"
+                        color: slot.active ? "#ffffff" : (slot.expandedInactiveGear ? "#cfd8e8" : "#eef1f7")
                         font.pixelSize: Math.round(24 * header.scaleFactor)
                         Behavior on color { enabled: !header.suspended; ColorAnimation { duration: 160 } }
                     }

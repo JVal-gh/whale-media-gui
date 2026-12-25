@@ -237,8 +237,8 @@ class QmlViewsTests(unittest.TestCase):
         gear_slot = find_item(root, "headerAction0")
         gear_face = find_item(root, "headerButton0")
         close_slot = find_item(root, "headerAction1")
-        power_slot = find_item(root, "headerAction5")
-        power_face = find_item(root, "headerButton5")
+        power_slot = find_item(root, "headerAction4")
+        power_face = find_item(root, "headerButton4")
         caption = find_item(root, "headerCaption")
         self.assertIsNotNone(gear_slot)
         self.assertIsNotNone(gear_face)
@@ -270,18 +270,23 @@ class QmlViewsTests(unittest.TestCase):
         self.assertEqual(QColor(QQmlProperty.read(gear_face, "border.color")), QColor("#35d5e5"))
         self.assertEqual(str(caption.property("text")), "Opciones")
 
-        # Selecting a dropdown option highlights it with the active accent color and updates caption.
-        root.setProperty("selected", 5)
+        # Selecting a dropdown option highlights it with the active accent color, while the expanded gear uses a darker accent.
+        root.setProperty("selected", 4)
         wait(240)
         self.assertEqual(QColor(power_face.property("color")), controller.activeFillColor)
         self.assertEqual(QColor(QQmlProperty.read(power_face, "border.color")), QColor("#35d5e5"))
+        gear_color_blue = QColor(gear_face.property("color"))
+        gear_border_blue = QColor(QQmlProperty.read(gear_face, "border.color"))
+        self.assertNotEqual(gear_color_blue, controller.activeFillColor)
+        self.assertNotEqual(gear_border_blue, QColor("#35d5e5"))
         self.assertEqual(str(caption.property("text")), "Apagar")
 
-        # Changing accentColor dynamically updates both the expanded gear and selected option.
+        # Changing accentColor dynamically updates both the expanded gear (darker) and selected option (active).
         controller.refresh_theme_colors("#f28fc5")
         wait(240)
-        self.assertEqual(QColor(gear_face.property("color")), controller.activeFillColor)
-        self.assertEqual(QColor(QQmlProperty.read(gear_face, "border.color")), QColor("#f28fc5"))
+        self.assertNotEqual(QColor(gear_face.property("color")), gear_color_blue)
+        self.assertNotEqual(QColor(QQmlProperty.read(gear_face, "border.color")), gear_border_blue)
+        self.assertNotEqual(QColor(gear_face.property("color")), controller.activeFillColor)
         self.assertEqual(QColor(power_face.property("color")), controller.activeFillColor)
         self.assertEqual(QColor(QQmlProperty.read(power_face, "border.color")), QColor("#f28fc5"))
 
