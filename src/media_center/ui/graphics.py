@@ -17,7 +17,7 @@ def graphics_startup():
     # Qt caches the compositor on first show. Don't pass our override to tiles.
     previous = {
         key: os.environ.get(key)
-        for key in ("QT_WIDGETS_RHI", "QT_WIDGETS_RHI_BACKEND", "QT_QUICK_BACKEND")
+        for key in ("QT_WIDGETS_RHI", "QT_WIDGETS_RHI_BACKEND", "QT_QUICK_BACKEND", "QSG_RENDER_LOOP")
     }
     try:
         yield configure()
@@ -63,6 +63,9 @@ def configure():
     if result.returncode or not result.stdout.strip():
         os.environ.setdefault("QT_QUICK_BACKEND", "software")
         return "CPU (OpenGL no disponible)"
+    # PySide6 Python overrides (QQuickView.event / QQuickPaintedItem) deadlock
+    # with Qt Quick's threaded render loop over the Python GIL on OpenGL.
+    os.environ.setdefault("QSG_RENDER_LOOP", "basic")
     os.environ["QT_WIDGETS_RHI"] = "1"
     os.environ["QT_WIDGETS_RHI_BACKEND"] = "opengl"
     return "OpenGL · " + result.stdout.strip()

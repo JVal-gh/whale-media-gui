@@ -12,6 +12,7 @@ import threading
 from media_center.handoff import take_controller_permission
 from media_center.input.wayland_controller import WaylandControllerBridge
 from media_center.services.identity import xbox_battery
+from media_center.services.kiosk import DEFAULT_WEB_ZOOM, MAX_WEB_ZOOM, MIN_WEB_ZOOM, clamp_web_zoom
 from media_center.ui.keyboard_backend import (
     LETTER_ROWS,
     SYMBOL_ROWS_PAGE_1,
@@ -24,6 +25,7 @@ from media_center.ui.responsive import scale_stylesheet
 
 BASE_HEIGHT = 1080
 MIN_SCALE, MAX_SCALE = 0.75, 2.0
+ZOOM_STEP = 0.1
 
 SPECIAL_WTYPE_KEYS = {
     "Borrar": "BackSpace",
@@ -38,13 +40,26 @@ SPECIAL_WTYPE_KEYS = {
     "Right": "Right",
 }
 
+SPECIAL_WTYPE_COMBOS = {
+    "Shift+Tab": ("shift", "Tab"),
+    "ZoomIn": ("ctrl", "equal"),
+    "Ctrl+equal": ("ctrl", "equal"),
+    "Ctrl+plus": ("ctrl", "plus"),
+    "ZoomOut": ("ctrl", "minus"),
+    "Ctrl+minus": ("ctrl", "minus"),
+    "ZoomReset": ("ctrl", "0"),
+    "Ctrl+0": ("ctrl", "0"),
+}
+
 
 def build_wtype_command(key: str) -> list[str]:
     """Build the wtype argv for injecting a key or character into the focused Wayland client."""
     if not key:
         return []
-    if key == "Shift+Tab":
-        return ["wtype", "-M", "shift", "-k", "Tab", "-m", "shift"]
+    combo = SPECIAL_WTYPE_COMBOS.get(key)
+    if combo is not None:
+        mod, sym = combo
+        return ["wtype", "-M", mod, "-k", sym, "-m", mod]
     special = SPECIAL_WTYPE_KEYS.get(key)
     if special is not None:
         return ["wtype", "-k", special]
@@ -66,6 +81,115 @@ def inject_key(key: str) -> bool:
 
 def clamp_scale(value: float) -> float:
     return max(MIN_SCALE, min(MAX_SCALE, float(value)))
+
+
+_KEY_LEFT = 0xFF51
+_KEY_UP = 0xFF52
+_KEY_RIGHT = 0xFF53
+_KEY_DOWN = 0xFF54
+_KEY_RETURN = 0xFF0D
+_KEY_KP_ENTER = 0xFF8D
+_KEY_ESCAPE = 0xFF1B
+_KEY_SPACE = 0x0020
+_KEY_TAB = 0xFF09
+_KEY_ISO_LEFT_TAB = 0xFE20
+_SHIFT_MASK = 1
+
+
+def _keymap(Gdk=None) -> dict[str, int]:
+    if Gdk is None:
+        return {
+            "left": _KEY_LEFT,
+            "up": _KEY_UP,
+            "right": _KEY_RIGHT,
+            "down": _KEY_DOWN,
+            "return": _KEY_RETURN,
+            "kp_enter": _KEY_KP_ENTER,
+            "escape": _KEY_ESCAPE,
+            "space": _KEY_SPACE,
+            "tab": _KEY_TAB,
+            "iso_left_tab": _KEY_ISO_LEFT_TAB,
+            "shift_mask": _SHIFT_MASK,
+        }
+    return {
+        "left": Gdk.KEY_Left,
+        "up": Gdk.KEY_Up,
+        "right": Gdk.KEY_Right,
+        "down": Gdk.KEY_Down,
+        "return": Gdk.KEY_Return,
+        "kp_enter": Gdk.KEY_KP_Enter,
+        "escape": Gdk.KEY_Escape,
+        "space": Gdk.KEY_space,
+        "tab": Gdk.KEY_Tab,
+        "iso_left_tab": Gdk.KEY_ISO_Left_Tab,
+        "shift_mask": int(Gdk.ModifierType.SHIFT_MASK),
+    }
+
+
+def _set_keyboard_mode(GtkLayerShell, window, mode) -> None:
+    GtkLayerShell.set_keyboard_mode(window, mode)
+    try:
+        display = window.get_display()
+        if display is not None:
+            display.sync()
+    except Exception:
+        pass
+
+
+class _WtypeInjector:
+    """Queue wtype injections while temporarily releasing EXCLUSIVE layer-shell focus."""
+
+    def __init__(self, *, is_visible, set_mode, keyboard_mode, GLib=None) -> None:
+        self._is_visible = is_visible
+        self._set_mode = set_mode
+        self._keyboard_mode = keyboard_mode
+        self.GLib = GLib
+        self.pending: list[str] = []
+        self.injecting = False
+        self.active_proc = None
+
+    def _run_inject(self, key: str):
+        cmd = build_wtype_command(key)
+        if not cmd:
+            return None
+        try:
+            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (FileNotFoundError, OSError):
+            return None
+
+    def enqueue(self, key: str) -> None:
+        if not key:
+            return
+        if not self._is_visible():
+            inject_key(key)
+            return
+        self.pending.append(key)
+        if self.injecting:
+            return
+        if self.GLib is None:
+            self._set_mode(self._keyboard_mode.NONE)
+            while self.pending:
+                inject_key(self.pending.pop(0))
+            if self._is_visible():
+                self._set_mode(self._keyboard_mode.EXCLUSIVE)
+            return
+        self.injecting = True
+        self._set_mode(self._keyboard_mode.NONE)
+        self.GLib.timeout_add(30, self._drain)
+
+    def _drain(self) -> bool:
+        if self.active_proc is not None:
+            if self.active_proc.poll() is None:
+                return True
+            self.active_proc = None
+        if self.pending:
+            key = self.pending.pop(0)
+            self.active_proc = self._run_inject(key)
+            return True
+        self.injecting = False
+        if self._is_visible():
+            self._set_mode(self._keyboard_mode.EXCLUSIVE)
+        return False
 
 
 def scale_for_height(height: int) -> float:
@@ -174,6 +298,38 @@ def _build_css(accent: str, scale: float = 1.0) -> bytes:
     #whale-menu-item:hover label, #whale-menu-item.selected label {{
         color: #ffffff;
     }}
+    #whale-menu-zoom-label {{
+        color: #c3cee2;
+        font-size: 13px;
+        font-weight: 600;
+    }}
+    #whale-menu-zoom-btn {{
+        background-image: none;
+        background-color: rgba(57, 68, 84, 0.72);
+        color: #eef1f7;
+        border: 2px solid #39465b;
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-size: 16px;
+        font-weight: 600;
+        min-width: 56px;
+        box-shadow: none;
+        text-shadow: none;
+        transition: none;
+    }}
+    #whale-menu-zoom-btn label {{
+        color: #eef1f7;
+        transition: none;
+    }}
+    #whale-menu-zoom-btn:hover, #whale-menu-zoom-btn.selected {{
+        background-image: none;
+        background-color: #344968;
+        border-color: {safe_accent};
+        color: #ffffff;
+    }}
+    #whale-menu-zoom-btn:hover label, #whale-menu-zoom-btn.selected label {{
+        color: #ffffff;
+    }}
     #whale-kiosk-osk {{
         background-color: #19212e;
         color: #e8eef7;
@@ -248,14 +404,24 @@ class WaylandKeyboard:
     """Independent GtkLayerShell floating keyboard backed by KeyboardBackend."""
 
     def __init__(self, Gtk, GtkLayerShell, *, scale: float = 1.0, monitor_width: int = 1920,
-                 close_on_accept: bool = False, on_visibility_changed=None) -> None:
+                 close_on_accept: bool = False, on_visibility_changed=None,
+                 Gdk=None, GLib=None) -> None:
         self.Gtk = Gtk
+        self.GtkLayerShell = GtkLayerShell
+        self.GLib = GLib
+        self._keys = _keymap(Gdk)
         self.scale = clamp_scale(scale)
         self.close_on_accept = bool(close_on_accept)
         self.on_visibility_changed = on_visibility_changed
         self.backend = KeyboardBackend()
         self.visible = False
         self._spec_buttons = {}
+        self._injector = _WtypeInjector(
+            is_visible=lambda: self.visible,
+            set_mode=self._set_mode,
+            keyboard_mode=GtkLayerShell.KeyboardMode,
+            GLib=GLib,
+        )
 
         def px(value: int) -> int:
             return max(1, round(value * self.scale))
@@ -264,6 +430,8 @@ class WaylandKeyboard:
         self.window.set_name("whale-kiosk-osk")
         self.window.set_decorated(False)
         self.window.set_resizable(False)
+        self.window.set_can_focus(True)
+        self.window.connect("key-press-event", self._on_key_press)
         GtkLayerShell.init_for_window(self.window)
         GtkLayerShell.set_namespace(self.window, "whale-kiosk-osk")
         GtkLayerShell.set_layer(self.window, GtkLayerShell.Layer.OVERLAY)
@@ -297,10 +465,14 @@ class WaylandKeyboard:
     def is_visible(self) -> bool:
         return self.visible
 
+    def _set_mode(self, mode) -> None:
+        _set_keyboard_mode(self.GtkLayerShell, self.window, mode)
+
     def show(self) -> None:
         self.visible = True
         self.backend.reset()
         self.rebuild()
+        self._set_mode(self.GtkLayerShell.KeyboardMode.EXCLUSIVE)
         self.window.show_all()
         if self.on_visibility_changed is not None:
             self.on_visibility_changed(True)
@@ -309,6 +481,7 @@ class WaylandKeyboard:
         if not self.visible:
             return
         self.visible = False
+        self._set_mode(self.GtkLayerShell.KeyboardMode.NONE)
         self.window.hide()
         if self.on_visibility_changed is not None:
             self.on_visibility_changed(False)
@@ -341,19 +514,60 @@ class WaylandKeyboard:
         event = self.backend.press_key(key)
         self._handle_event(event)
 
+    def inject_external_key(self, key: str) -> None:
+        """Queue a key for wtype injection into the underlying client, releasing focus temporarily."""
+        self._injector.enqueue(key)
+
+    def handle_key_press(self, keyval: int, state: int = 0) -> bool:
+        if not self.visible:
+            return False
+        keys = self._keys
+        if keyval == keys["left"]:
+            self.move_focus(-1, 0)
+            return True
+        if keyval == keys["right"]:
+            self.move_focus(1, 0)
+            return True
+        if keyval == keys["up"]:
+            self.move_focus(0, -1)
+            return True
+        if keyval == keys["down"]:
+            self.move_focus(0, 1)
+            return True
+        if keyval in (keys["return"], keys["kp_enter"], keys["space"]):
+            self.activate_focused()
+            return True
+        if keyval == keys["escape"]:
+            self.hide()
+            return True
+        if keyval in (keys["tab"], keys["iso_left_tab"]):
+            backwards = keyval == keys["iso_left_tab"] or bool(state & keys["shift_mask"])
+            self.inject_external_key("Shift+Tab" if backwards else "Tab")
+            return True
+        return False
+
+    def _on_key_press(self, _widget, event) -> bool:
+        return self.handle_key_press(event.keyval, getattr(event, "state", 0))
+
     def _handle_event(self, event) -> None:
         if event.kind == "cancel":
             self.hide()
             return
         if event.kind == "accept":
-            inject_key("Return")
             if self.close_on_accept:
-                self.hide()
+                if self._injector.injecting or self._injector.pending:
+                    self._injector.pending.append("Return")
+                    self.hide()
+                else:
+                    self.hide()
+                    inject_key("Return")
+            else:
+                self.inject_external_key("Return")
             return
         if event.kind == "backspace":
-            inject_key("Borrar")
+            self.inject_external_key("Borrar")
         elif event.kind == "text":
-            inject_key(event.text)
+            self.inject_external_key(event.text)
         if event.rebuild:
             self.rebuild()
 
@@ -384,13 +598,23 @@ class WaylandShortcutMenu:
     """Independent GtkLayerShell floating shortcut menu matching Qt ShortcutMenu."""
 
     def __init__(self, Gtk, GtkLayerShell, *, scale: float = 1.0,
-                 on_return=None, on_toggle_keyboard=None) -> None:
+                 zoom: float = DEFAULT_WEB_ZOOM,
+                 on_return=None, on_toggle_keyboard=None, Gdk=None, GLib=None) -> None:
+        self.GtkLayerShell = GtkLayerShell
+        self._keys = _keymap(Gdk)
         self.scale = clamp_scale(scale)
         self.menu_scale = self.scale * (1 + 0.25 * max(0, self.scale - 1))
+        self.zoom_level = clamp_web_zoom(zoom)
         self.on_return = on_return
         self.on_toggle_keyboard = on_toggle_keyboard
         self.visible = False
         self.selected_index = 0
+        self._injector = _WtypeInjector(
+            is_visible=lambda: self.visible,
+            set_mode=self._set_mode,
+            keyboard_mode=GtkLayerShell.KeyboardMode,
+            GLib=GLib,
+        )
 
         def px(value: int) -> int:
             return max(1, round(value * self.menu_scale))
@@ -399,6 +623,8 @@ class WaylandShortcutMenu:
         self.window.set_name("whale-kiosk-menu")
         self.window.set_decorated(False)
         self.window.set_resizable(False)
+        self.window.set_can_focus(True)
+        self.window.connect("key-press-event", self._on_key_press)
         GtkLayerShell.init_for_window(self.window)
         GtkLayerShell.set_namespace(self.window, "whale-kiosk-menu")
         GtkLayerShell.set_layer(self.window, GtkLayerShell.Layer.OVERLAY)
@@ -436,11 +662,72 @@ class WaylandShortcutMenu:
         self.keyboard_btn.set_can_focus(False)
         self.keyboard_btn.connect("clicked", lambda *_args: self._handle_keyboard())
 
-        self.buttons = [self.return_btn, self.keyboard_btn]
+        self.zoom_label = Gtk.Label(label="Zoom")
+        self.zoom_label.set_name("whale-menu-zoom-label")
+        self.zoom_label.set_xalign(0.0)
+
+        self.zoom_out_btn = Gtk.Button(label="−")
+        self.zoom_out_btn.set_name("whale-menu-zoom-btn")
+        self.zoom_out_btn.set_can_focus(False)
+        self.zoom_out_btn.connect("clicked", lambda *_args: self.zoom_out())
+
+        self.zoom_reset_btn = Gtk.Button(label=self._format_zoom())
+        self.zoom_reset_btn.set_name("whale-menu-zoom-btn")
+        self.zoom_reset_btn.set_can_focus(False)
+        self.zoom_reset_btn.connect("clicked", lambda *_args: self.zoom_reset())
+
+        self.zoom_in_btn = Gtk.Button(label="+")
+        self.zoom_in_btn.set_name("whale-menu-zoom-btn")
+        self.zoom_in_btn.set_can_focus(False)
+        self.zoom_in_btn.connect("clicked", lambda *_args: self.zoom_in())
+
+        zoom_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=px(8))
+        zoom_row.pack_start(self.zoom_out_btn, True, True, 0)
+        zoom_row.pack_start(self.zoom_reset_btn, True, True, 0)
+        zoom_row.pack_start(self.zoom_in_btn, True, True, 0)
+
+        self.buttons = [
+            self.return_btn,
+            self.keyboard_btn,
+            self.zoom_out_btn,
+            self.zoom_reset_btn,
+            self.zoom_in_btn,
+        ]
+        self._last_zoom_index = 3
         box.pack_start(self.return_btn, False, False, 0)
         box.pack_start(self.keyboard_btn, False, False, 0)
+        box.pack_start(self.zoom_label, False, False, 0)
+        box.pack_start(zoom_row, False, False, 0)
         self.window.add(box)
         self.mark()
+
+    def _format_zoom(self) -> str:
+        return f"{round(self.zoom_level * 100)}%"
+
+    def _update_zoom_label(self) -> None:
+        self.zoom_reset_btn.set_label(self._format_zoom())
+
+    def zoom_in(self) -> float:
+        next_zoom = clamp_web_zoom(self.zoom_level + ZOOM_STEP)
+        if next_zoom != self.zoom_level:
+            self.zoom_level = next_zoom
+            self._update_zoom_label()
+            self._injector.enqueue("ZoomIn")
+        return self.zoom_level
+
+    def zoom_out(self) -> float:
+        next_zoom = clamp_web_zoom(self.zoom_level - ZOOM_STEP)
+        if next_zoom != self.zoom_level:
+            self.zoom_level = next_zoom
+            self._update_zoom_label()
+            self._injector.enqueue("ZoomOut")
+        return self.zoom_level
+
+    def zoom_reset(self) -> float:
+        self.zoom_level = DEFAULT_WEB_ZOOM
+        self._update_zoom_label()
+        self._injector.enqueue("ZoomReset")
+        return self.zoom_level
 
     @property
     def is_visible(self) -> bool:
@@ -461,10 +748,56 @@ class WaylandShortcutMenu:
                 ctx.remove_class("selected")
 
     def move_focus(self, dx: int, dy: int) -> None:
-        delta = dy or dx
-        if delta:
-            self.selected_index = max(0, min(len(self.buttons) - 1, self.selected_index + (1 if delta > 0 else -1)))
+        if dy:
+            if self.selected_index == 0 and dy > 0:
+                self.selected_index = 1
+            elif self.selected_index == 1 and dy < 0:
+                self.selected_index = 0
+            elif self.selected_index == 1 and dy > 0:
+                self.selected_index = self._last_zoom_index
+            elif self.selected_index >= 2 and dy < 0:
+                self._last_zoom_index = self.selected_index
+                self.selected_index = 1
             self.mark()
+            return
+        if dx:
+            if self.selected_index >= 2:
+                self.selected_index = max(2, min(4, self.selected_index + (1 if dx > 0 else -1)))
+                self._last_zoom_index = self.selected_index
+            else:
+                self.selected_index = max(0, min(1, self.selected_index + (1 if dx > 0 else -1)))
+            self.mark()
+
+    def _set_mode(self, mode) -> None:
+        _set_keyboard_mode(self.GtkLayerShell, self.window, mode)
+
+    def handle_key_press(self, keyval: int, state: int = 0) -> bool:
+        del state
+        if not self.visible:
+            return False
+        keys = self._keys
+        if keyval == keys["left"]:
+            self.move_focus(-1, 0)
+            return True
+        if keyval == keys["right"]:
+            self.move_focus(1, 0)
+            return True
+        if keyval == keys["up"]:
+            self.move_focus(0, -1)
+            return True
+        if keyval == keys["down"]:
+            self.move_focus(0, 1)
+            return True
+        if keyval in (keys["return"], keys["kp_enter"], keys["space"]):
+            self.activate_focused()
+            return True
+        if keyval == keys["escape"]:
+            self.cancel()
+            return True
+        return False
+
+    def _on_key_press(self, _widget, event) -> bool:
+        return self.handle_key_press(event.keyval, getattr(event, "state", 0))
 
     def activate_focused(self) -> None:
         self.buttons[self.selected_index].clicked()
@@ -473,10 +806,14 @@ class WaylandShortcutMenu:
         self.visible = True
         self.selected_index = 0
         self.mark()
+        self._set_mode(self.GtkLayerShell.KeyboardMode.EXCLUSIVE)
         self.window.show_all()
 
     def hide(self) -> None:
+        if not self.visible:
+            return
         self.visible = False
+        self._set_mode(self.GtkLayerShell.KeyboardMode.NONE)
         self.window.hide()
 
     def toggle(self) -> bool:
@@ -574,6 +911,7 @@ def run_bar(
     accent: str = "#88a9ff",
     exit_command: str = "labwc --exit",
     scale: float | None = None,
+    zoom: float = DEFAULT_WEB_ZOOM,
     no_menu: bool = False,
     close_on_accept: bool = False,
 ) -> int:
@@ -628,8 +966,11 @@ def run_bar(
         menu = WaylandShortcutMenu(
             Gtk, GtkLayerShell,
             scale=scale,
+            zoom=zoom,
             on_return=on_return,
             on_toggle_keyboard=lambda: keyboard.toggle() if keyboard is not None else None,
+            Gdk=Gdk,
+            GLib=GLib,
         )
         keyboard = WaylandKeyboard(
             Gtk, GtkLayerShell,
@@ -637,6 +978,8 @@ def run_bar(
             monitor_width=monitor_width,
             close_on_accept=close_on_accept,
             on_visibility_changed=menu.set_keyboard_open,
+            Gdk=Gdk,
+            GLib=GLib,
         )
 
         sigusr1 = getattr(signal, "SIGUSR1", None)
@@ -710,6 +1053,8 @@ def run_bar(
         def on_controller_key(key: str) -> None:
             if key == "Aceptar" and keyboard.is_visible:
                 keyboard.press_key("Aceptar")
+            elif keyboard.is_visible:
+                keyboard.inject_external_key(key)
             else:
                 inject_key(key)
 
@@ -751,6 +1096,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--accent", default="#88a9ff", help="Color de acento de Whale (#RRGGBB)")
     parser.add_argument("--exit-cmd", default="labwc --exit", help="Comando para cerrar la sesión Wayland")
     parser.add_argument("--scale", type=float, default=None, help="Factor de escala (0,75 a 2,0); por defecto, según la altura de la pantalla")
+    parser.add_argument("--zoom", type=float, default=DEFAULT_WEB_ZOOM, help=f"Nivel inicial de zoom web ({MIN_WEB_ZOOM:g} a {MAX_WEB_ZOOM:g})")
     parser.add_argument("--no-menu", action="store_true", default=False, help="Desactiva el menú flotante, el teclado en pantalla y SIGUSR1")
     parser.add_argument("--close-on-accept", action="store_true", default=False, help="Cierra el teclado en pantalla automáticamente al pulsar Aceptar")
     return parser
@@ -764,6 +1110,7 @@ def main(argv: list[str] | None = None) -> int:
             accent=args.accent,
             exit_command=args.exit_cmd,
             scale=args.scale,
+            zoom=args.zoom,
             no_menu=args.no_menu,
             close_on_accept=args.close_on_accept,
         )

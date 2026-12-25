@@ -1,5 +1,43 @@
 # Changelog / Historial
 
+## v0.0.14.2
+
+### English
+
+- **Qt Quick OpenGL GIL deadlock fix:** set `QSG_RENDER_LOOP=basic` in `ui/graphics.py` (restored on exit from `graphics_startup()`) to prevent the Qt Quick threaded render loop from deadlocking with Python's GIL on Mesa Intel OpenGL (`eglfs` and `xcb`).
+- **QML migration bugfixes & persistence:**
+  - Fix physical wireless keyboard focus in Wayland floating shortcut menu and on-screen keyboard (`ui/kiosk_bar.py`: `KeyboardMode.EXCLUSIVE` on show, `NONE` on hide, `key-press-event` handling and temporary focus release for `wtype`).
+  - Restore the bottom-right controller status and battery indicator widget (`Main.qml`, `qml_bridge.py`, `quick_window.py`) with 30 s polling paused during sleep/close.
+  - Vertically center the carousel ribbon (`CarouselView.qml` and `Main.qml` `homeLoader`) while preserving responsive scaling and `classic` bottom anchoring.
+  - Restore gear menu (`⚙`) staggered dropdown/caption animations and switch its highlight to the active accent color (`whale.accentColor` in `SystemHeader.qml`).
+  - Restore the continuous 24×17 (408-color) HSV + grayscale color picker with live RGB/HEX synchronization in pure QML (`ThemeOptionsOverlay.qml`, `qml_overlays.py`), persisting the chosen accent immediately without requiring "Accept".
+  - Fix automount volume configurator launch by implementing `launch_volume_configurator(window)` in `volume_launch.py` (handoff `volumes`, `native_display` notice, X11 `ApplicationService` launch).
+  - Fix settings persistence across restarts/handoffs and initial theme selection highlight by enabling `persistSettings = True`, calling `loadFromSettings()` on overlay bind/open, and flushing with `settings.sync()` (`qml_overlays.py`, `ThemeOptionsOverlay.qml`, `quick_window.py`), plus verifying atomic `tiles.json`/`carousel-order.json` persistence.
+- **UI & feature improvements:**
+  - Redesign multi-option selection menus in `ThemeOptionsOverlay.qml` (radio cards, `ACTIVO` badges, switch pills, contextual subtitles, and 3×2 screen-sleep grid + DRM card across `720p`–`2160p`).
+  - Add interactive web zoom for Cog (`−`, `100%`, `+` in `WaylandShortcutMenu` via `Ctrl+equal`/`Ctrl+minus`/`Ctrl+0` and `--zoom` / `clamp_web_zoom` in `services/kiosk.py`).
+  - Add configurable Moonlight HiDPI UI scaling (`apps.moonlight_scale`, default `1.35`, clamped `0.75..2.5`) in `config.py`, `supervisor.py` and `services/applications.py`.
+  - Add per-theme particle size control (`50%`–`500%`, `background/particle_scale`) visible only in particle modes, with hold-to-repeat `+`/`−`, in-memory sprite rebuilding (no extra files), and confirmation dialog + progress bar on release for `particles_prerender` (`prerender_particles.py`, `qml_background.py`, `BackgroundLayer.qml`, `qml_overlays.py`, `ThemeOptionsOverlay.qml`, `quick_window.py`).
+- **Verification:** Windows (`offscreen`/`software`) `test-quick-window.py` (**12/12**), `test-qml-overlays.py` (**9/9**), `test-qml-management-overlays.py` (**4/4**), `test-qml-views.py` (**8/8**), `test-qml-background.py` (**6/6**), `test-responsive-metrics.py` (**4/4**), `test-system-layer.py` (**5/5**), `test-x11-layer.py` (**10/10**), `test-display-sleep.py` (**4/4**), `test-kiosk-overlay.py` (**22/22**); NUC isolated `test-kiosk-overlay.py` (**22/22**) and Moonlight tests in `test-controller-handoff.py`. Deployed to `/home/user/whale-native/src/media_center/` with SHA-256 and `py_compile` verified.
+
+### Español
+
+- **Fix deadlock GIL en Qt Quick OpenGL:** fija `QSG_RENDER_LOOP=basic` en `ui/graphics.py` (restaurado al salir de `graphics_startup()`) para evitar el deadlock del `threaded render loop` con el GIL de Python en Mesa Intel OpenGL (`eglfs` y `xcb`).
+- **Correcciones tras migración QML y persistencia:**
+  - Corrige el foco de teclado físico inalámbrico en el menú flotante y teclado virtual Wayland (`ui/kiosk_bar.py`: `KeyboardMode.EXCLUSIVE` al mostrar, `NONE` al ocultar, `key-press-event` y liberación temporal de foco para `wtype`).
+  - Restaura el widget de estado y batería del mando en la esquina inferior derecha (`Main.qml`, `qml_bridge.py`, `quick_window.py`) con sondeo cada 30 s pausado en suspensión/cierre.
+  - Centra verticalmente el carrusel (`CarouselView.qml` y `homeLoader` en `Main.qml`) conservando escalado responsive y anclaje inferior en `classic`.
+  - Restaura las animaciones escalonadas de desplegado/caption del menú engranaje (`⚙`) y aplica el color de acento activo (`whale.accentColor` en `SystemHeader.qml`).
+  - Restaura el selector de color continuo 24×17 (408 colores HSV + grises) con sincronización RGB/HEX en QML puro (`ThemeOptionsOverlay.qml`, `qml_overlays.py`), conservando y guardando el color elegido incluso sin pulsar «Aceptar».
+  - Corrige la apertura del configurador de volúmenes implementando `launch_volume_configurator(window)` en `volume_launch.py` (handoff `volumes`, aviso en `native_display` sin handoff y lanzamiento vía `ApplicationService` en X11).
+  - Corrige la persistencia de ajustes entre reinicios/handoffs y la selección inicial de tema activando `persistSettings = True`, llamando a `loadFromSettings()` al abrir/enlazar y haciendo `settings.sync()` (`qml_overlays.py`, `ThemeOptionsOverlay.qml`, `quick_window.py`), además de verificar la persistencia atómica de `tiles.json` y `carousel-order.json`.
+- **Mejoras de interfaz y funcionalidades:**
+  - Rediseña los menús de selección de varios elementos en `ThemeOptionsOverlay.qml` (tarjetas con radio, badges `ACTIVO`, switch pills, subtítulos y rejilla `3×2` para tiempo de apagado + tarjeta DRM en `720p`–`2160p`).
+  - Añade zoom web interactivo en Cog (`−`, `100%`, `+` en `WaylandShortcutMenu` mediante `Ctrl+equal`/`Ctrl+minus`/`Ctrl+0` y `--zoom` / `clamp_web_zoom` en `services/kiosk.py`).
+  - Añade escala HiDPI configurable para la interfaz de Moonlight (`apps.moonlight_scale`, por defecto `1.35`, acotada `0.75..2.5`) en `config.py`, `supervisor.py` y `services/applications.py`.
+  - Añade ajuste de tamaño de partículas por tema (`50%`–`500%`, `background/particle_scale`) visible solo en modos partículas, con repetición al mantener pulsado `+`/`−`, regeneración de sprites en memoria (sin crear ficheros adicionales) y confirmación + barra de progreso al soltar en `particles_prerender` (`prerender_particles.py`, `qml_background.py`, `BackgroundLayer.qml`, `qml_overlays.py`, `ThemeOptionsOverlay.qml`, `quick_window.py`).
+- **Verificación:** Windows (`offscreen`/`software`) `test-quick-window.py` (**12/12**), `test-qml-overlays.py` (**9/9**), `test-qml-management-overlays.py` (**4/4**), `test-qml-views.py` (**8/8**), `test-qml-background.py` (**6/6**), `test-responsive-metrics.py` (**4/4**), `test-system-layer.py` (**5/5**), `test-x11-layer.py` (**10/10**), `test-display-sleep.py` (**4/4**), `test-kiosk-overlay.py` (**22/22**); NUC aislado `test-kiosk-overlay.py` (**22/22**) y pruebas de Moonlight en `test-controller-handoff.py`. Desplegado en `/home/user/whale-native/src/media_center/` con SHA-256 y `py_compile` verificados.
+
 ## v0.0.14.1
 
 ### English

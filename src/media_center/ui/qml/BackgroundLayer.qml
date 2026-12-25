@@ -7,6 +7,7 @@ Item {
     property alias mode: surface.mode
     property alias imagePath: surface.imagePath
     property alias accentColor: surface.accentColor
+    property alias particleScale: surface.particleScale
     property alias suspended: surface.suspended
     property alias persistSettings: surface.persistSettings
 

@@ -24,7 +24,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 
 from ..services.query import BackgroundQuery
 from .accent import accent_color, accent_tint
-from .prerender_particles import PrerenderParticles
+from .prerender_particles import DEFAULT_PARTICLE_SCALE, PrerenderParticles, clamp_particle_scale
 
 
 VALID_BACKGROUND_MODES = ("none", "particles", "image", "system", "particles_prerender")
@@ -113,6 +113,7 @@ class WhaleBackgroundItem(QQuickPaintedItem):
     modeChanged = Signal()
     imagePathChanged = Signal()
     accentColorChanged = Signal()
+    particleScaleChanged = Signal()
     suspendedChanged = Signal()
     persistSettingsChanged = Signal()
 
@@ -123,6 +124,7 @@ class WhaleBackgroundItem(QQuickPaintedItem):
         self._mode = "none"
         self._image_path = ""
         self._accent_color = QColor(accent_color())
+        self._particle_scale = DEFAULT_PARTICLE_SCALE
         self._suspended = False
         self._persist_settings = False
 
@@ -190,11 +192,41 @@ class WhaleBackgroundItem(QQuickPaintedItem):
                         h,
                         full_frame=True,
                         accent=self._accent_color,
+                        scale=self._particle_scale,
                     )
             self.accentColorChanged.emit()
             self.update()
 
     accentColor = Property(QColor, _get_accent_color, _set_accent_color, notify=accentColorChanged)
+
+    def _get_particle_scale(self) -> float:
+        return self._particle_scale
+
+    def _set_particle_scale(self, scale: float) -> None:
+        clamped = clamp_particle_scale(scale)
+        if abs(clamped - self._particle_scale) < 1e-6:
+            return
+        self._particle_scale = clamped
+        if self._persist_settings:
+            settings = QSettings("MediaCenter", "MediaCenterUI")
+            settings.setValue("background/particle_scale", self._particle_scale)
+            settings.sync()
+        if self._mode == "particles_prerender":
+            w = max(0, int(self.width()))
+            h = max(0, int(self.height()))
+            if w > 0 and h > 0:
+                self._prerender.advance(
+                    self.particleElapsed(),
+                    w,
+                    h,
+                    full_frame=True,
+                    accent=self._accent_color,
+                    scale=self._particle_scale,
+                )
+        self.particleScaleChanged.emit()
+        self.update()
+
+    particleScale = Property(float, _get_particle_scale, _set_particle_scale, notify=particleScaleChanged)
 
     def _get_suspended(self) -> bool:
         return self._suspended
@@ -270,7 +302,14 @@ class WhaleBackgroundItem(QQuickPaintedItem):
             w = max(0, int(self.width()))
             h = max(0, int(self.height()))
             if self._mode == "particles_prerender" and w > 0 and h > 0:
-                self._prerender.advance(0, w, h, full_frame=True, accent=self._accent_color)
+                self._prerender.advance(
+                    0,
+                    w,
+                    h,
+                    full_frame=True,
+                    accent=self._accent_color,
+                    scale=self._particle_scale,
+                )
             if not self._suspended and self.isVisible():
                 self._timer.start()
 
@@ -285,7 +324,12 @@ class WhaleBackgroundItem(QQuickPaintedItem):
         settings = QSettings("MediaCenter", "MediaCenterUI")
         mode = str(settings.value("background/mode", "none") or "none")
         path = str(settings.value("background/image", "") or "")
+        scale = clamp_particle_scale(settings.value("background/particle_scale", DEFAULT_PARTICLE_SCALE))
+        scale_changed = abs(scale - self._particle_scale) >= 1e-6
+        self._particle_scale = scale
         self.apply(mode, path)
+        if scale_changed:
+            self.particleScaleChanged.emit()
 
     @Slot()
     def suspendRendering(self) -> None:
@@ -334,6 +378,7 @@ class WhaleBackgroundItem(QQuickPaintedItem):
                 h,
                 full_frame=True,
                 accent=self._accent_color,
+                scale=self._particle_scale,
             )
         self.update()
 
@@ -370,6 +415,7 @@ class WhaleBackgroundItem(QQuickPaintedItem):
                     height,
                     full_frame=True,
                     accent=self._accent_color,
+                    scale=self._particle_scale,
                 )
             self._prerender.paint(painter)
         elif self._mode == "particles":
@@ -383,7 +429,8 @@ class WhaleBackgroundItem(QQuickPaintedItem):
                 xx += math.sin(t * 0.5 + phase) * 9.0
                 particle_color.setAlpha(90 + int(55 * math.sin(t + phase)))
                 painter.setBrush(particle_color)
-                painter.drawEllipse(QRectF(xx, yy, radius * 2.0, radius * 2.0))
+                diameter = radius * 2.0 * self._particle_scale
+                painter.drawEllipse(QRectF(xx, yy, diameter, diameter))
 
 
 def register_background_qml_types() -> None:

@@ -10,6 +10,23 @@ Rectangle {
     property int optionsIndex: 0
     property int interfaceIndex: 0
     property int listIndex: 0
+    property int colorBlock: 0
+    property bool colorEditing: false
+    property int colorFocus: 0
+    property int paletteSelected: -1
+    property int rgbIndex: 0
+    property string draftHex: "#91ADFF"
+    property string draftR: "145"
+    property string draftG: "173"
+    property string draftB: "255"
+    property string colorError: ""
+    property string colorSnapshot: ""
+    property int snapshotPalette: -1
+    property int particleFocusSide: 1
+    property int prerenderConfirmIndex: 1
+    property real particleHoldDelta: 0.0
+    property bool particleHoldInitial: true
+    property bool _syncingColorFields: false
     property real scaleFactor: (typeof whale !== "undefined" && whale) ? whale.scaleFactor : 1.0
     property color accentColor: (typeof whale !== "undefined" && whale) ? whale.accentColor : "#91adff"
     property alias controller: opts
@@ -19,6 +36,7 @@ Rectangle {
     signal languageApplied(string lang)
     signal accentApplied(string colorHex)
     signal backgroundApplied(string mode, string path)
+    signal particleScaleApplied(real scale)
     signal resyncRequested()
     signal volumeConfigRequested()
     signal failsafeToggled()
@@ -45,37 +63,244 @@ Rectangle {
     ]
 
     readonly property var backgroundModes: [
-        { id: "none", label: "Sin fondo" },
-        { id: "particles", label: "Partículas" },
-        { id: "image", label: "Imagen" },
-        { id: "system", label: "Fondo del sistema" },
-        { id: "particles_prerender", label: "Partículas prerender" }
+        { id: "none", title: "Sin fondo", desc: "Fondo oscuro sólido sin animaciones", label: "Sin fondo" },
+        { id: "particles", title: "Partículas", desc: "Partículas suaves en tiempo real", label: "Partículas" },
+        { id: "image", title: "Imagen", desc: "Usa una imagen personalizada", label: "Imagen" },
+        { id: "system", title: "Fondo del sistema", desc: "Muestra el fondo configurado en el escritorio", label: "Fondo del sistema" },
+        { id: "particles_prerender", title: "Partículas prerender", desc: "Animación prerenderizada de menor consumo", label: "Partículas prerender" }
     ]
 
     readonly property var themeItems: [
-        { id: "classic", label: "Classic  ·  La interfaz de inicio actual" },
-        { id: "carousel", label: "Carrusel  ·  Navegación por una cinta horizontal" }
+        { id: "classic", title: "Classic", desc: "La interfaz de inicio actual en cuadrícula", label: "Classic  ·  La interfaz de inicio actual" },
+        { id: "carousel", title: "Carrusel", desc: "Navegación fluida por una cinta horizontal", label: "Carrusel  ·  Navegación por una cinta horizontal" }
     ]
 
     readonly property var languageItems: [
-        { id: "es", label: "Español" },
-        { id: "en", label: "Inglés" }
+        { id: "es", title: "Español", desc: "Interfaz y menús en español", label: "Español" },
+        { id: "en", title: "Inglés", desc: "Interface and menus in English", label: "Inglés" }
     ]
 
     function px(value) {
         return Math.max(1, Math.round(value * scaleFactor))
     }
 
+    function accentTint(alpha) {
+        return Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, alpha)
+    }
+
+    function pageSubtitle() {
+        switch (page) {
+        case "interface": return "Ajusta el aspecto visual, el fondo y el comportamiento gráfico"
+        case "themes": return "Elige cómo se organizan las aplicaciones en la pantalla principal"
+        case "accent": return "Elige un tono de la paleta continua o introduce valores RGB / HEX"
+        case "background": return "Selecciona el estilo de fondo detrás del menú"
+        case "language": return "Selecciona el idioma de la interfaz"
+        case "screen_sleep": return "Configura el tiempo de inactividad y la recuperación HDMI al despertar"
+        case "keyboard": return "Configura el comportamiento del teclado en pantalla"
+        case "mapping": return "Consulta la asignación actual de controles"
+        case "storage": return "Selecciona el punto de montaje que quieres mostrar en el menú"
+        case "about": return "Información de la aplicación y dependencias"
+        default: return "Personaliza el centro multimedia"
+        }
+    }
+
+    function setColorFields(value) {
+        var rgb = opts.hexToRgb(value)
+        if (rgb.length !== 3) {
+            return false
+        }
+        _syncingColorFields = true
+        colorError = ""
+        draftHex = String(value).trim().toUpperCase()
+        draftR = String(rgb[0])
+        draftG = String(rgb[1])
+        draftB = String(rgb[2])
+        if (hexInput && hexInput.text !== draftHex) hexInput.text = draftHex
+        if (rInput && rInput.text !== draftR) rInput.text = draftR
+        if (gInput && gInput.text !== draftG) gInput.text = draftG
+        if (bInput && bInput.text !== draftB) bInput.text = draftB
+        _syncingColorFields = false
+        return true
+    }
+
+    function previewHexColor(value) {
+        if (_syncingColorFields) return
+        var trimmed = String(value || "").trim()
+        draftHex = trimmed
+        var rgb = opts.hexToRgb(trimmed)
+        if (rgb.length === 3) {
+            _syncingColorFields = true
+            colorError = ""
+            draftR = String(rgb[0])
+            draftG = String(rgb[1])
+            draftB = String(rgb[2])
+            if (rInput && rInput.text !== draftR) rInput.text = draftR
+            if (gInput && gInput.text !== draftG) gInput.text = draftG
+            if (bInput && bInput.text !== draftB) bInput.text = draftB
+            _syncingColorFields = false
+            opts.applyAccent(trimmed)
+        }
+    }
+
+    function previewRgbColor() {
+        if (_syncingColorFields) return
+        var hex = opts.rgbToHex(draftR, draftG, draftB)
+        if (hex !== "") {
+            _syncingColorFields = true
+            colorError = ""
+            draftHex = hex
+            if (hexInput && hexInput.text !== draftHex) hexInput.text = draftHex
+            _syncingColorFields = false
+            opts.applyAccent(hex)
+        }
+    }
+
+    function syncHexColor() {
+        var trimmed = String(draftHex || "").trim()
+        if (opts.isValidHexColor(trimmed)) {
+            setColorFields(trimmed)
+            opts.applyAccent(trimmed)
+            return true
+        }
+        colorError = "HEX inválido. Usa #RRGGBB."
+        return false
+    }
+
+    function syncRgbColor() {
+        var hex = opts.rgbToHex(draftR, draftG, draftB)
+        if (hex !== "") {
+            setColorFields(hex)
+            opts.applyAccent(hex)
+            return true
+        }
+        colorError = "RGB inválido. Usa valores de 0 a 255."
+        return false
+    }
+
+    function focusRgbInput(idx) {
+        rgbIndex = Math.max(0, Math.min(2, idx))
+        if (rgbIndex === 0 && rInput) rInput.forceActiveFocus()
+        else if (rgbIndex === 1 && gInput) gInput.forceActiveFocus()
+        else if (rgbIndex === 2 && bInput) bInput.forceActiveFocus()
+    }
+
+    function beginColorBlock(block, focusInput) {
+        colorBlock = block
+        colorEditing = true
+        colorSnapshot = draftHex
+        snapshotPalette = paletteSelected
+        colorError = ""
+        if (block === 0) {
+            var nearest = opts.nearestAccentSwatch(draftHex)
+            colorFocus = nearest
+            paletteSelected = nearest
+            listIndex = nearest
+            if (focusInput !== false) root.forceActiveFocus()
+        } else if (block === 1) {
+            if (focusInput !== false) focusRgbInput(rgbIndex)
+        } else if (block === 2) {
+            if (focusInput !== false && hexInput) hexInput.forceActiveFocus()
+        }
+    }
+
+    function finishColorBlock(cancel) {
+        colorEditing = false
+        var trimmed = String(draftHex || "").trim()
+        if (colorError === "" && opts.isValidHexColor(trimmed)) {
+            opts.applyAccent(trimmed)
+        } else if (cancel) {
+            setColorFields(colorSnapshot)
+            paletteSelected = snapshotPalette
+            colorFocus = snapshotPalette >= 0 ? snapshotPalette : 0
+            listIndex = colorFocus
+            colorError = ""
+        }
+        root.forceActiveFocus()
+    }
+
+    function confirmSwatch(index) {
+        if (index < 0 || index >= opts.accentSwatches.length) return
+        colorBlock = 0
+        colorFocus = index
+        paletteSelected = index
+        listIndex = index
+        setColorFields(opts.accentSwatches[index])
+        applyDraftColor()
+        finishColorBlock(false)
+    }
+
+    function applyDraftColor() {
+        var trimmed = String(draftHex || "").trim()
+        if (colorError !== "" || !opts.isValidHexColor(trimmed)) {
+            colorError = "HEX inválido. Usa #RRGGBB."
+            return false
+        }
+        colorError = ""
+        opts.applyAccent(trimmed)
+        return true
+    }
+
+    function resetDraftColor() {
+        setColorFields(opts.defaultAccentColor)
+        paletteSelected = opts.nearestAccentSwatch(opts.defaultAccentColor)
+        colorFocus = paletteSelected
+        listIndex = paletteSelected
+        opts.resetAccent()
+    }
+
+    function moveAccentFocus(dx, dy) {
+        if (!colorEditing) {
+            var neighbors = {
+                0: { right: 1 },
+                1: { left: 0, right: 2, down: 3 },
+                2: { left: 1, down: 5 },
+                3: { left: 0, right: 4, up: 1 },
+                4: { left: 3, right: 5, up: 1 },
+                5: { left: 4, up: 2 }
+            }
+            var dir = dx > 0 ? "right" : (dx < 0 ? "left" : (dy > 0 ? "down" : "up"))
+            var map = neighbors[colorBlock]
+            if (map && map[dir] !== undefined) {
+                colorBlock = map[dir]
+            }
+            return
+        }
+        if (colorBlock === 0) {
+            var cols = opts.accentColumns
+            var rows = opts.accentRows
+            var row = Math.floor(colorFocus / cols)
+            var col = colorFocus % cols
+            if (dy !== 0) row = Math.max(0, Math.min(rows - 1, row + (dy > 0 ? 1 : -1)))
+            if (dx !== 0) col = Math.max(0, Math.min(cols - 1, col + (dx > 0 ? 1 : -1)))
+            var target = row * cols + col
+            colorFocus = target
+            paletteSelected = target
+            listIndex = target
+            setColorFields(opts.accentSwatches[target])
+            applyDraftColor()
+        } else if (colorBlock === 1 && dy !== 0) {
+            focusRgbInput(rgbIndex + (dy > 0 ? 1 : -1))
+        }
+    }
+
     function openPage(targetPage) {
         page = targetPage
         listIndex = 0
         if (targetPage === "themes") {
+            if (typeof whale !== "undefined" && whale && whale.activeTheme && opts.activeTheme !== whale.activeTheme) {
+                opts.loadFromSettings()
+            }
             listIndex = opts.activeTheme === "carousel" ? 1 : 0
         } else if (targetPage === "language") {
             listIndex = opts.language === "en" ? 1 : 0
         } else if (targetPage === "accent") {
-            var idx = opts.accentSwatches.indexOf(opts.accentColor)
-            listIndex = idx >= 0 ? idx : 0
+            colorBlock = 0
+            colorEditing = false
+            colorError = ""
+            setColorFields(opts.accentColor)
+            paletteSelected = opts.nearestAccentSwatch(opts.accentColor)
+            colorFocus = paletteSelected
+            listIndex = paletteSelected
         } else if (targetPage === "background") {
             for (var i = 0; i < backgroundModes.length; ++i) {
                 if (backgroundModes[i].id === opts.backgroundMode) {
@@ -139,11 +364,15 @@ Rectangle {
         }
     }
 
+    function hasParticleScaleControl() {
+        return opts.backgroundMode === "particles" || opts.backgroundMode === "particles_prerender"
+    }
+
     function currentListCount() {
         if (page === "themes") return themeItems.length
         if (page === "language") return languageItems.length
         if (page === "accent") return opts.accentSwatches.length
-        if (page === "background") return backgroundModes.length
+        if (page === "background") return backgroundModes.length + (hasParticleScaleControl() ? 1 : 0)
         if (page === "screen_sleep") return opts.screenSleepOptions.length + 1
         if (page === "storage") return opts.mountPoints.length + 2
         if (page === "mapping") return opts.mappingEntries.length
@@ -151,6 +380,13 @@ Rectangle {
     }
 
     function moveFocus(dx, dy) {
+        if (opts.prerendering) {
+            return
+        }
+        if (opts.prerenderConfirmVisible) {
+            if (dx !== 0) prerenderConfirmIndex = dx > 0 ? 1 : 0
+            return
+        }
         if (page === "options") {
             var row = Math.floor(optionsIndex / 4)
             var col = optionsIndex % 4
@@ -165,6 +401,40 @@ Rectangle {
             interfaceIndex = Math.max(0, Math.min(interfaceItems.length - 1, interfaceIndex + (deltaI > 0 ? 1 : -1)))
             return
         }
+        if (page === "accent") {
+            moveAccentFocus(dx, dy)
+            return
+        }
+        if (page === "screen_sleep") {
+            var sleepCount = opts.screenSleepOptions.length
+            var cols = 3
+            if (listIndex >= sleepCount) {
+                if (dy < 0) {
+                    listIndex = Math.max(0, sleepCount - cols)
+                }
+                return
+            }
+            var sRow = Math.floor(listIndex / cols)
+            var sCol = listIndex % cols
+            var sMaxRow = Math.floor(Math.max(0, sleepCount - 1) / cols)
+            if (dx !== 0) {
+                sCol = Math.max(0, Math.min(cols - 1, sCol + (dx > 0 ? 1 : -1)))
+                listIndex = Math.min(sleepCount - 1, sRow * cols + sCol)
+            } else if (dy > 0) {
+                if (sRow >= sMaxRow) {
+                    listIndex = sleepCount
+                } else {
+                    listIndex = Math.min(sleepCount - 1, (sRow + 1) * cols + sCol)
+                }
+            } else if (dy < 0 && sRow > 0) {
+                listIndex = (sRow - 1) * cols + sCol
+            }
+            return
+        }
+        if (page === "background" && hasParticleScaleControl() && listIndex === backgroundModes.length && dx !== 0 && dy === 0) {
+            particleFocusSide = dx > 0 ? 1 : 0
+            return
+        }
         var count = currentListCount()
         if (count > 0 && (dx !== 0 || dy !== 0)) {
             var delta = dy !== 0 ? dy : dx
@@ -173,6 +443,17 @@ Rectangle {
     }
 
     function activateFocused() {
+        if (opts.prerendering) {
+            return
+        }
+        if (opts.prerenderConfirmVisible) {
+            if (prerenderConfirmIndex === 1) {
+                opts.confirmParticlePrerender()
+            } else {
+                opts.cancelParticlePrerender()
+            }
+            return
+        }
         if (page === "options") {
             activateOption(optionsIndex)
         } else if (page === "interface") {
@@ -182,9 +463,29 @@ Rectangle {
         } else if (page === "language") {
             opts.applyLanguage(languageItems[listIndex].id)
         } else if (page === "accent") {
-            opts.applyAccent(opts.accentSwatches[listIndex])
+            if (!colorEditing) {
+                if (colorBlock === 3) {
+                    applyDraftColor()
+                } else if (colorBlock === 4) {
+                    resetDraftColor()
+                } else if (colorBlock === 5) {
+                    goBack()
+                } else {
+                    beginColorBlock(colorBlock, true)
+                }
+            } else if (colorBlock === 0) {
+                confirmSwatch(colorFocus)
+            } else if (colorBlock === 1) {
+                if (syncRgbColor()) finishColorBlock(false)
+            } else if (colorBlock === 2) {
+                if (syncHexColor()) finishColorBlock(false)
+            }
         } else if (page === "background") {
-            opts.applyBackground(backgroundModes[listIndex].id, opts.backgroundImage)
+            if (hasParticleScaleControl() && listIndex === backgroundModes.length) {
+                opts.stepParticleScale(particleFocusSide === 0 ? -0.25 : 0.25)
+            } else {
+                opts.applyBackground(backgroundModes[listIndex].id, opts.backgroundImage)
+            }
         } else if (page === "screen_sleep") {
             if (listIndex < opts.screenSleepOptions.length) {
                 opts.applyScreenSleep(opts.screenSleepOptions[listIndex].minutes)
@@ -209,12 +510,30 @@ Rectangle {
     }
 
     function goBack() {
+        if (opts.prerendering) {
+            return
+        }
+        if (opts.prerenderConfirmVisible) {
+            opts.cancelParticlePrerender()
+            return
+        }
+        if (page === "accent" && colorEditing) {
+            finishColorBlock(true)
+            return
+        }
         if (page === "options") {
             closed()
         } else if (page === "themes" || page === "accent" || page === "background") {
             page = "interface"
         } else {
             page = "options"
+        }
+    }
+
+    Component.onCompleted: {
+        if (typeof whale !== "undefined" && whale) {
+            opts.persistSettings = true
+            opts.loadFromSettings()
         }
     }
 
@@ -225,6 +544,21 @@ Rectangle {
         onLanguageApplied: lang => root.languageApplied(lang)
         onAccentApplied: colorHex => root.accentApplied(colorHex)
         onBackgroundApplied: (mode, path) => root.backgroundApplied(mode, path)
+        onParticleScaleApplied: scale => root.particleScaleApplied(scale)
+    }
+
+    Timer {
+        id: particleRepeatTimer
+        interval: root.particleHoldInitial ? 350 : 110
+        repeat: true
+        onTriggered: {
+            if (root.particleHoldDelta !== 0) {
+                root.particleHoldInitial = false
+                opts.stepParticleScaleDraft(root.particleHoldDelta)
+            } else {
+                stop()
+            }
+        }
     }
 
     Keys.onPressed: event => {
@@ -241,10 +575,25 @@ Rectangle {
             moveFocus(0, 1)
             event.accepted = true
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            if (root.page === "background" && root.hasParticleScaleControl()
+                    && root.listIndex === root.backgroundModes.length
+                    && !opts.prerendering && !opts.prerenderConfirmVisible) {
+                opts.stepParticleScaleDraft(root.particleFocusSide === 0 ? -0.25 : 0.25)
+                event.accepted = true
+                return
+            }
             activateFocused()
             event.accepted = true
         } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
             goBack()
+            event.accepted = true
+        }
+    }
+
+    Keys.onReleased: event => {
+        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
+                && !event.isAutoRepeat && opts.particleDraftActive) {
+            opts.commitPendingParticleScale()
             event.accepted = true
         }
     }
@@ -264,11 +613,21 @@ Rectangle {
             font.letterSpacing: 1.2
         }
 
-        Text {
-            text: root.pageTitle()
-            color: "#f6f7fb"
-            font.pixelSize: px(40)
-            font.bold: true
+        Column {
+            spacing: px(4)
+
+            Text {
+                text: root.pageTitle()
+                color: "#f6f7fb"
+                font.pixelSize: px(40)
+                font.bold: true
+            }
+
+            Text {
+                text: root.pageSubtitle()
+                color: "#9aa8bf"
+                font.pixelSize: px(16)
+            }
         }
 
         // Main options grid (4 columns)
@@ -333,7 +692,8 @@ Rectangle {
         // Interface page
         Column {
             visible: root.page === "interface"
-            width: Math.min(parent.width, px(860))
+            objectName: "interfaceList"
+            width: Math.min(parent.width, px(920))
             spacing: px(12)
 
             Repeater {
@@ -343,38 +703,101 @@ Rectangle {
                     required property int index
                     required property var modelData
                     readonly property bool focused: root.interfaceIndex === index
+                    readonly property bool isToggle: modelData.id === "hw_accel" || modelData.id === "kiosk_overlay"
+                    readonly property bool toggleOn: modelData.id === "hw_accel"
+                                                     ? opts.hardwareAcceleration
+                                                     : (modelData.id === "kiosk_overlay" ? opts.kioskOverlayControls : false)
 
                     width: parent.width
-                    height: px(74)
+                    height: px(78)
                     radius: px(14)
-                    color: focused ? "#252f43" : "#1f2836"
-                    border.width: focused ? px(3) : px(2)
+                    color: focused ? root.accentTint(0.18) : "#1d2533"
+                    border.width: focused ? px(3) : px(1)
                     border.color: focused ? root.accentColor : "#30394a"
 
-                    Row {
+                    Item {
                         anchors.fill: parent
-                        anchors.leftMargin: px(20)
-                        anchors.rightMargin: px(20)
-                        spacing: px(16)
+                        anchors.leftMargin: px(22)
+                        anchors.rightMargin: px(22)
 
-                        Text {
+                        Rectangle {
+                            id: ifaceIconBox
+                            width: px(44)
+                            height: px(44)
+                            radius: px(12)
+                            anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.icon
-                            color: root.accentColor
-                            font.pixelSize: px(24)
-                        }
-                        Column {
-                            anchors.verticalCenter: parent.verticalCenter
+                            color: focused ? root.accentTint(0.24) : "#273144"
+
                             Text {
+                                anchors.centerIn: parent
+                                text: parent.parent.parent.isToggle ? (parent.parent.parent.toggleOn ? "●" : "○") : modelData.icon
+                                color: root.accentColor
+                                font.pixelSize: px(22)
+                            }
+                        }
+
+                        Column {
+                            anchors.left: ifaceIconBox.right
+                            anchors.leftMargin: px(16)
+                            anchors.right: ifaceTrailing.left
+                            anchors.rightMargin: px(16)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: px(2)
+
+                            Text {
+                                width: parent.width
                                 text: modelData.title
                                 color: "#ffffff"
                                 font.pixelSize: px(20)
                                 font.bold: true
+                                elide: Text.ElideRight
                             }
                             Text {
+                                width: parent.width
                                 text: modelData.desc
                                 color: "#a9b3c5"
                                 font.pixelSize: px(14)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Item {
+                            id: ifaceTrailing
+                            width: px(64)
+                            height: px(32)
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            // Chevron for navigation entries
+                            Text {
+                                visible: !parent.parent.parent.isToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "›"
+                                color: focused ? root.accentColor : "#8d99ae"
+                                font.pixelSize: px(30)
+                                font.bold: true
+                            }
+
+                            // Pill switch for boolean toggles
+                            Rectangle {
+                                visible: parent.parent.parent.isToggle
+                                width: px(58)
+                                height: px(30)
+                                radius: height / 2
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: parent.parent.parent.toggleOn ? root.accentColor : "#364154"
+
+                                Rectangle {
+                                    width: px(22)
+                                    height: px(22)
+                                    radius: width / 2
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: parent.parent.parent.parent.toggleOn ? parent.width - width - px(4) : px(4)
+                                    color: "#ffffff"
+                                }
                             }
                         }
                     }
@@ -389,10 +812,11 @@ Rectangle {
             }
         }
 
-        // Themes / Language / Background list
+        // Themes / Language / Background selection lists
         Column {
             visible: root.page === "themes" || root.page === "language" || root.page === "background"
-            width: Math.min(parent.width, px(860))
+            objectName: root.page === "themes" ? "themeList" : (root.page === "language" ? "languageList" : "backgroundList")
+            width: Math.min(parent.width, px(920))
             spacing: px(12)
 
             Repeater {
@@ -409,19 +833,88 @@ Rectangle {
                                                    || (root.page === "background" && opts.backgroundMode === modelData.id)
 
                     width: parent.width
-                    height: px(64)
+                    height: px(78)
                     radius: px(14)
-                    color: focused ? "#252f43" : (active ? "#203048" : "#1f2836")
-                    border.width: focused ? px(3) : px(2)
-                    border.color: focused ? root.accentColor : (active ? "#5c7bb8" : "#30394a")
+                    color: focused ? root.accentTint(0.20) : (active ? root.accentTint(0.10) : "#1d2533")
+                    border.width: focused ? px(3) : (active ? px(2) : px(1))
+                    border.color: focused ? root.accentColor : (active ? root.accentTint(0.65) : "#30394a")
 
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: px(20)
-                        text: (active ? "●  " : "") + modelData.label
-                        color: "#ffffff"
-                        font.pixelSize: px(20)
+                    Item {
+                        anchors.fill: parent
+                        anchors.leftMargin: px(22)
+                        anchors.rightMargin: px(22)
+
+                        // Radio indicator clearly separated from navigation focus border
+                        Rectangle {
+                            id: radioIndicator
+                            width: px(26)
+                            height: px(26)
+                            radius: width / 2
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: active ? root.accentColor : "transparent"
+                            border.width: px(2)
+                            border.color: active ? root.accentColor : "#6e7c94"
+
+                            Rectangle {
+                                visible: active
+                                width: px(10)
+                                height: px(10)
+                                radius: width / 2
+                                anchors.centerIn: parent
+                                color: "#0d131d"
+                            }
+                        }
+
+                        Column {
+                            anchors.left: radioIndicator.right
+                            anchors.leftMargin: px(18)
+                            anchors.right: activeBadge.left
+                            anchors.rightMargin: px(16)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: px(2)
+
+                            Text {
+                                width: parent.width
+                                text: modelData.title || modelData.label
+                                color: "#ffffff"
+                                font.pixelSize: px(21)
+                                font.bold: active || focused
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: modelData.desc || ""
+                                visible: text.length > 0
+                                color: "#a9b3c5"
+                                font.pixelSize: px(14)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Rectangle {
+                            id: activeBadge
+                            visible: active
+                            height: px(28)
+                            width: activeBadgeText.implicitWidth + px(20)
+                            radius: height / 2
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: root.accentTint(0.24)
+                            border.width: 1
+                            border.color: root.accentColor
+
+                            Text {
+                                id: activeBadgeText
+                                anchors.centerIn: parent
+                                text: "ACTIVO"
+                                color: "#f6f7fb"
+                                font.pixelSize: px(12)
+                                font.bold: true
+                                font.letterSpacing: 0.8
+                            }
+                        }
                     }
 
                     MouseArea {
@@ -435,89 +928,812 @@ Rectangle {
                     }
                 }
             }
-        }
 
-        // Accent color swatches
-        Flow {
-            visible: root.page === "accent"
-            width: Math.min(parent.width, px(860))
-            spacing: px(14)
+            // Conditional particle scale control (only for particles and particles_prerender)
+            Rectangle {
+                id: particleScaleControl
+                objectName: "particleScaleControl"
+                visible: root.page === "background" && root.hasParticleScaleControl()
+                readonly property bool focused: root.listIndex === root.backgroundModes.length
 
-            Repeater {
-                model: opts.accentSwatches
+                width: parent.width
+                height: px(84)
+                radius: px(14)
+                color: focused ? root.accentTint(0.20) : "#1d2533"
+                border.width: focused ? px(3) : px(1)
+                border.color: focused ? root.accentColor : "#30394a"
 
-                Rectangle {
-                    required property int index
-                    required property string modelData
-                    readonly property bool focused: root.listIndex === index
+                Item {
+                    anchors.fill: parent
+                    anchors.leftMargin: px(22)
+                    anchors.rightMargin: px(22)
 
-                    width: px(96)
-                    height: px(96)
-                    radius: px(14)
-                    color: modelData
-                    border.width: focused ? px(5) : (opts.accentColor === modelData ? px(3) : px(1))
-                    border.color: focused ? "#ffffff" : "#1a2230"
+                    Column {
+                        anchors.left: parent.left
+                        anchors.right: scaleControlsRow.left
+                        anchors.rightMargin: px(16)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: px(2)
 
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            root.listIndex = index
-                            opts.applyAccent(modelData)
+                        Text {
+                            width: parent.width
+                            text: "Tamaño de partículas"
+                            color: "#ffffff"
+                            font.pixelSize: px(20)
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: opts.backgroundMode === "particles_prerender"
+                                  ? "Sobrescribe los sprites prerenderizados del tema actual"
+                                  : "Se aplica al instante sobre las partículas en tiempo real"
+                            color: "#a9b3c5"
+                            font.pixelSize: px(13)
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Row {
+                        id: scaleControlsRow
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: px(10)
+
+                        Rectangle {
+                            objectName: "particleScaleDecBtn"
+                            width: px(46)
+                            height: px(42)
+                            radius: px(10)
+                            readonly property bool btnFocused: particleScaleControl.focused && root.particleFocusSide === 0
+                            color: btnFocused ? root.accentTint(0.32) : "#273144"
+                            border.width: btnFocused ? px(2) : 1
+                            border.color: btnFocused ? root.accentColor : "#3e4c66"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "−"
+                                color: "#ffffff"
+                                font.pixelSize: px(24)
+                                font.bold: true
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: {
+                                    root.listIndex = root.backgroundModes.length
+                                    root.particleFocusSide = 0
+                                }
+                                onPressed: {
+                                    root.listIndex = root.backgroundModes.length
+                                    root.particleFocusSide = 0
+                                    root.particleHoldDelta = -0.25
+                                    root.particleHoldInitial = true
+                                    opts.stepParticleScaleDraft(-0.25)
+                                    particleRepeatTimer.restart()
+                                }
+                                onReleased: {
+                                    particleRepeatTimer.stop()
+                                    root.particleHoldDelta = 0
+                                    opts.commitPendingParticleScale()
+                                }
+                                onCanceled: {
+                                    particleRepeatTimer.stop()
+                                    root.particleHoldDelta = 0
+                                    opts.commitPendingParticleScale()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: px(84)
+                            height: px(42)
+                            radius: px(10)
+                            color: "#151c27"
+                            border.width: 1
+                            border.color: "#3a465c"
+
+                            Text {
+                                objectName: "particleScaleLabel"
+                                anchors.centerIn: parent
+                                text: Math.round((opts.particleDraftActive || opts.prerenderConfirmVisible || opts.prerendering
+                                                  ? opts.pendingParticleScale
+                                                  : opts.particleScale) * 100) + "%"
+                                color: root.accentColor
+                                font.pixelSize: px(19)
+                                font.bold: true
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "particleScaleIncBtn"
+                            width: px(46)
+                            height: px(42)
+                            radius: px(10)
+                            readonly property bool btnFocused: particleScaleControl.focused && root.particleFocusSide === 1
+                            color: btnFocused ? root.accentTint(0.32) : "#273144"
+                            border.width: btnFocused ? px(2) : 1
+                            border.color: btnFocused ? root.accentColor : "#3e4c66"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: "#ffffff"
+                                font.pixelSize: px(24)
+                                font.bold: true
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: {
+                                    root.listIndex = root.backgroundModes.length
+                                    root.particleFocusSide = 1
+                                }
+                                onPressed: {
+                                    root.listIndex = root.backgroundModes.length
+                                    root.particleFocusSide = 1
+                                    root.particleHoldDelta = 0.25
+                                    root.particleHoldInitial = true
+                                    opts.stepParticleScaleDraft(0.25)
+                                    particleRepeatTimer.restart()
+                                }
+                                onReleased: {
+                                    particleRepeatTimer.stop()
+                                    root.particleHoldDelta = 0
+                                    opts.commitPendingParticleScale()
+                                }
+                                onCanceled: {
+                                    particleRepeatTimer.stop()
+                                    root.particleHoldDelta = 0
+                                    opts.commitPendingParticleScale()
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Screen sleep page
-        Column {
-            visible: root.page === "screen_sleep"
-            width: Math.min(parent.width, px(860))
-            spacing: px(10)
+        // Accent continuous color picker (24x17 HSV+grayscale + RGB + HEX)
+        Row {
+            visible: root.page === "accent"
+            spacing: px(18)
 
-            Repeater {
-                model: opts.screenSleepOptions
+            // Block 0: Continuous palette grid
+            Rectangle {
+                radius: px(6)
+                color: "transparent"
+                border.width: root.colorBlock === 0 ? (root.colorEditing ? px(1) : px(3)) : px(3)
+                border.color: root.colorBlock === 0 ? root.accentColor : "transparent"
+                implicitWidth: paletteFrame.width + px(10)
+                implicitHeight: paletteFrame.height + px(10)
 
                 Rectangle {
-                    required property int index
-                    required property var modelData
-                    readonly property bool focused: root.listIndex === index
-                    readonly property bool active: opts.screenSleepMinutes === modelData.minutes
+                    id: paletteFrame
+                    anchors.centerIn: parent
+                    color: "#ffffff"
+                    width: paletteGrid.implicitWidth + px(6)
+                    height: paletteGrid.implicitHeight + px(6)
 
-                    width: parent.width
-                    height: px(56)
-                    radius: px(12)
-                    color: focused ? "#252f43" : "#1f2836"
-                    border.width: focused ? px(3) : px(2)
-                    border.color: focused ? root.accentColor : (active ? "#5c7bb8" : "#30394a")
+                    Grid {
+                        id: paletteGrid
+                        anchors.centerIn: parent
+                        columns: opts.accentColumns
+                        spacing: px(2)
 
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: px(20)
-                        text: (active ? "●  " : "") + modelData.label
-                        color: "#ffffff"
-                        font.pixelSize: px(19)
+                        Repeater {
+                            model: opts.accentSwatches
+
+                            Rectangle {
+                                required property int index
+                                required property string modelData
+                                readonly property bool isFocused: root.colorEditing && root.colorBlock === 0 && root.colorFocus === index
+                                readonly property bool isSelected: root.paletteSelected === index
+
+                                width: px(26)
+                                height: px(26)
+                                color: modelData
+                                border.width: isFocused ? px(3) : (isSelected ? px(1) : 0)
+                                border.color: "#263449"
+
+                                Rectangle {
+                                    visible: parent.isFocused
+                                    anchors.fill: parent
+                                    anchors.margins: px(3)
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: "#ffffff"
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: root.confirmSwatch(index)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            Rectangle {
-                readonly property bool focused: root.listIndex === opts.screenSleepOptions.length
+            // Right column: RGB, HEX, Preview, Error, Actions
+            Column {
+                spacing: px(14)
+
+                Row {
+                    spacing: px(10)
+
+                    // Block 1: RGB
+                    Rectangle {
+                        radius: px(6)
+                        color: "transparent"
+                        border.width: root.colorBlock === 1 ? (root.colorEditing ? px(1) : px(3)) : px(3)
+                        border.color: root.colorBlock === 1 ? root.accentColor : "transparent"
+                        implicitWidth: rgbCol.implicitWidth + px(16)
+                        implicitHeight: rgbCol.implicitHeight + px(14)
+
+                        Column {
+                            id: rgbCol
+                            anchors.centerIn: parent
+                            spacing: px(6)
+
+                            Text {
+                                text: "RGB"
+                                color: "#eef2fa"
+                                font.pixelSize: px(18)
+                                font.bold: true
+                            }
+
+                            Row {
+                                spacing: px(6)
+                                Text {
+                                    width: px(18)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "R"
+                                    color: "#eef2fa"
+                                    font.pixelSize: px(17)
+                                }
+                                Rectangle {
+                                    width: px(78)
+                                    height: px(34)
+                                    radius: px(6)
+                                    color: "#151c27"
+                                    border.width: (rInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 0)) ? px(2) : 1
+                                    border.color: (rInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 0)) ? root.accentColor : "#3a465c"
+
+                                    TextInput {
+                                        id: rInput
+                                        objectName: "accentRInput"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: px(8)
+                                        anchors.rightMargin: px(8)
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#f6f7fb"
+                                        font.pixelSize: px(17)
+                                        maximumLength: 3
+                                        validator: IntValidator { bottom: 0; top: 255 }
+                                        text: root.draftR
+                                        onActiveFocusChanged: {
+                                            if (activeFocus) {
+                                                root.rgbIndex = 0
+                                                if (!root.colorEditing || root.colorBlock !== 1) root.beginColorBlock(1, false)
+                                            }
+                                        }
+                                        onTextEdited: {
+                                            root.draftR = text
+                                            root.previewRgbColor()
+                                        }
+                                        Keys.onPressed: event => {
+                                            if (event.key === Qt.Key_Up) {
+                                                root.focusRgbInput(0)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Down) {
+                                                root.focusRgbInput(1)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                                if (root.syncRgbColor()) root.finishColorBlock(false)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+                                                root.finishColorBlock(true)
+                                                event.accepted = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                spacing: px(6)
+                                Text {
+                                    width: px(18)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "G"
+                                    color: "#eef2fa"
+                                    font.pixelSize: px(17)
+                                }
+                                Rectangle {
+                                    width: px(78)
+                                    height: px(34)
+                                    radius: px(6)
+                                    color: "#151c27"
+                                    border.width: (gInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 1)) ? px(2) : 1
+                                    border.color: (gInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 1)) ? root.accentColor : "#3a465c"
+
+                                    TextInput {
+                                        id: gInput
+                                        objectName: "accentGInput"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: px(8)
+                                        anchors.rightMargin: px(8)
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#f6f7fb"
+                                        font.pixelSize: px(17)
+                                        maximumLength: 3
+                                        validator: IntValidator { bottom: 0; top: 255 }
+                                        text: root.draftG
+                                        onActiveFocusChanged: {
+                                            if (activeFocus) {
+                                                root.rgbIndex = 1
+                                                if (!root.colorEditing || root.colorBlock !== 1) root.beginColorBlock(1, false)
+                                            }
+                                        }
+                                        onTextEdited: {
+                                            root.draftG = text
+                                            root.previewRgbColor()
+                                        }
+                                        Keys.onPressed: event => {
+                                            if (event.key === Qt.Key_Up) {
+                                                root.focusRgbInput(0)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Down) {
+                                                root.focusRgbInput(2)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                                if (root.syncRgbColor()) root.finishColorBlock(false)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+                                                root.finishColorBlock(true)
+                                                event.accepted = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                spacing: px(6)
+                                Text {
+                                    width: px(18)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "B"
+                                    color: "#eef2fa"
+                                    font.pixelSize: px(17)
+                                }
+                                Rectangle {
+                                    width: px(78)
+                                    height: px(34)
+                                    radius: px(6)
+                                    color: "#151c27"
+                                    border.width: (bInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 2)) ? px(2) : 1
+                                    border.color: (bInput.activeFocus || (root.colorEditing && root.colorBlock === 1 && root.rgbIndex === 2)) ? root.accentColor : "#3a465c"
+
+                                    TextInput {
+                                        id: bInput
+                                        objectName: "accentBInput"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: px(8)
+                                        anchors.rightMargin: px(8)
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#f6f7fb"
+                                        font.pixelSize: px(17)
+                                        maximumLength: 3
+                                        validator: IntValidator { bottom: 0; top: 255 }
+                                        text: root.draftB
+                                        onActiveFocusChanged: {
+                                            if (activeFocus) {
+                                                root.rgbIndex = 2
+                                                if (!root.colorEditing || root.colorBlock !== 1) root.beginColorBlock(1, false)
+                                            }
+                                        }
+                                        onTextEdited: {
+                                            root.draftB = text
+                                            root.previewRgbColor()
+                                        }
+                                        Keys.onPressed: event => {
+                                            if (event.key === Qt.Key_Up) {
+                                                root.focusRgbInput(1)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Down) {
+                                                root.focusRgbInput(2)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                                if (root.syncRgbColor()) root.finishColorBlock(false)
+                                                event.accepted = true
+                                            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+                                                root.finishColorBlock(true)
+                                                event.accepted = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Block 2: HEX
+                    Rectangle {
+                        radius: px(6)
+                        color: "transparent"
+                        border.width: root.colorBlock === 2 ? (root.colorEditing ? px(1) : px(3)) : px(3)
+                        border.color: root.colorBlock === 2 ? root.accentColor : "transparent"
+                        implicitWidth: hexCol.implicitWidth + px(16)
+                        implicitHeight: hexCol.implicitHeight + px(14)
+
+                        Column {
+                            id: hexCol
+                            anchors.centerIn: parent
+                            spacing: px(6)
+
+                            Text {
+                                text: "HEX"
+                                color: "#eef2fa"
+                                font.pixelSize: px(18)
+                                font.bold: true
+                            }
+
+                            Rectangle {
+                                width: px(150)
+                                height: px(34)
+                                radius: px(6)
+                                color: "#151c27"
+                                border.width: (hexInput.activeFocus || (root.colorEditing && root.colorBlock === 2)) ? px(2) : 1
+                                border.color: (hexInput.activeFocus || (root.colorEditing && root.colorBlock === 2)) ? root.accentColor : "#3a465c"
+
+                                TextInput {
+                                    id: hexInput
+                                    objectName: "accentHexInput"
+                                    anchors.fill: parent
+                                    anchors.leftMargin: px(8)
+                                    anchors.rightMargin: px(8)
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: "#f6f7fb"
+                                    font.pixelSize: px(17)
+                                    maximumLength: 7
+                                    text: root.draftHex
+                                    onActiveFocusChanged: {
+                                        if (activeFocus && (!root.colorEditing || root.colorBlock !== 2)) {
+                                            root.beginColorBlock(2, false)
+                                        }
+                                    }
+                                    onTextEdited: root.previewHexColor(text)
+                                    Keys.onPressed: event => {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                            if (root.syncHexColor()) root.finishColorBlock(false)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+                                            root.finishColorBlock(true)
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    visible: hexInput.text.length === 0
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: px(8)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "#RRGGBB"
+                                    color: "#6b7890"
+                                    font.pixelSize: px(16)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live color preview
+                Row {
+                    spacing: px(12)
+                    Rectangle {
+                        width: px(56)
+                        height: px(32)
+                        radius: px(6)
+                        color: opts.isValidHexColor(root.draftHex) ? root.draftHex : opts.accentColor
+                        border.width: px(2)
+                        border.color: "#ffffff"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: opts.isValidHexColor(root.draftHex) ? root.draftHex.toUpperCase() : "Color inválido"
+                        color: "#dce3ef"
+                        font.pixelSize: px(18)
+                        font.bold: true
+                    }
+                }
+
+                // Validation error
+                Text {
+                    visible: root.colorError !== ""
+                    text: root.colorError
+                    color: "#ff8c8c"
+                    font.pixelSize: px(16)
+                }
+
+                // Blocks 3, 4, 5: Actions
+                Row {
+                    spacing: px(10)
+
+                    Rectangle {
+                        readonly property bool chosen: !root.colorEditing && root.colorBlock === 3
+                        width: applyLabel.implicitWidth + px(28)
+                        height: px(42)
+                        radius: px(10)
+                        color: chosen ? "#252f43" : "#1f2836"
+                        border.width: chosen ? px(3) : px(2)
+                        border.color: chosen ? root.accentColor : "#30394a"
+
+                        Text {
+                            id: applyLabel
+                            anchors.centerIn: parent
+                            text: "Aceptar"
+                            color: "#ffffff"
+                            font.pixelSize: px(16)
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: { if (!root.colorEditing) root.colorBlock = 3 }
+                            onClicked: root.applyDraftColor()
+                        }
+                    }
+
+                    Rectangle {
+                        readonly property bool chosen: !root.colorEditing && root.colorBlock === 4
+                        width: resetLabel.implicitWidth + px(28)
+                        height: px(42)
+                        radius: px(10)
+                        color: chosen ? "#252f43" : "#1f2836"
+                        border.width: chosen ? px(3) : px(2)
+                        border.color: chosen ? root.accentColor : "#30394a"
+
+                        Text {
+                            id: resetLabel
+                            anchors.centerIn: parent
+                            text: "Restablecer color original"
+                            color: "#ffffff"
+                            font.pixelSize: px(16)
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: { if (!root.colorEditing) root.colorBlock = 4 }
+                            onClicked: root.resetDraftColor()
+                        }
+                    }
+
+                    Rectangle {
+                        readonly property bool chosen: !root.colorEditing && root.colorBlock === 5
+                        width: backLabel.implicitWidth + px(28)
+                        height: px(42)
+                        radius: px(10)
+                        color: chosen ? "#252f43" : "#1f2836"
+                        border.width: chosen ? px(3) : px(2)
+                        border.color: chosen ? root.accentColor : "#30394a"
+
+                        Text {
+                            id: backLabel
+                            anchors.centerIn: parent
+                            text: "Volver"
+                            color: "#ffffff"
+                            font.pixelSize: px(16)
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: { if (!root.colorEditing) root.colorBlock = 5 }
+                            onClicked: root.goBack()
+                        }
+                    }
+                }
+            }
+        }
+
+        // Screen sleep page (3x2 card grid + separate DRM wake recovery switch)
+        Column {
+            visible: root.page === "screen_sleep"
+            objectName: "screenSleepPage"
+            width: Math.min(parent.width, px(960))
+            spacing: px(22)
+
+            Column {
                 width: parent.width
-                height: px(56)
-                radius: px(12)
-                color: focused ? "#252f43" : "#1f2836"
-                border.width: focused ? px(3) : px(2)
-                border.color: focused ? root.accentColor : "#30394a"
+                spacing: px(12)
 
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: px(20)
-                    text: (opts.drmWakeReset ? "☑  " : "☐  ") + "Recuperación DRM (HDMI 2.0) al despertar"
-                    color: "#ffffff"
-                    font.pixelSize: px(19)
+                    text: "APAGADO AUTOMÁTICO DE PANTALLA"
+                    color: "#8fa2bf"
+                    font.pixelSize: px(13)
+                    font.bold: true
+                    font.letterSpacing: 1.0
+                }
+
+                Grid {
+                    objectName: "screenSleepGrid"
+                    width: parent.width
+                    columns: 3
+                    columnSpacing: px(14)
+                    rowSpacing: px(14)
+
+                    Repeater {
+                        model: opts.screenSleepOptions
+
+                        Rectangle {
+                            required property int index
+                            required property var modelData
+                            readonly property bool focused: root.listIndex === index
+                            readonly property bool active: opts.screenSleepMinutes === modelData.minutes
+
+                            width: Math.floor((parent.width - parent.columnSpacing * 2) / 3)
+                            height: px(92)
+                            radius: px(14)
+                            color: focused ? root.accentTint(0.22) : (active ? root.accentTint(0.11) : "#1d2533")
+                            border.width: focused ? px(3) : (active ? px(2) : px(1))
+                            border.color: focused ? root.accentColor : (active ? root.accentTint(0.65) : "#30394a")
+
+                            Item {
+                                anchors.fill: parent
+                                anchors.margins: px(18)
+
+                                Rectangle {
+                                    width: px(22)
+                                    height: px(22)
+                                    radius: width / 2
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    color: active ? root.accentColor : "transparent"
+                                    border.width: px(2)
+                                    border.color: active ? root.accentColor : "#6e7c94"
+
+                                    Rectangle {
+                                        visible: active
+                                        width: px(8)
+                                        height: px(8)
+                                        radius: width / 2
+                                        anchors.centerIn: parent
+                                        color: "#0d131d"
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: active
+                                    height: px(22)
+                                    width: sleepBadgeText.implicitWidth + px(14)
+                                    radius: height / 2
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    color: root.accentTint(0.24)
+                                    border.width: 1
+                                    border.color: root.accentColor
+
+                                    Text {
+                                        id: sleepBadgeText
+                                        anchors.centerIn: parent
+                                        text: "ACTIVO"
+                                        color: "#f6f7fb"
+                                        font.pixelSize: px(11)
+                                        font.bold: true
+                                        font.letterSpacing: 0.7
+                                    }
+                                }
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.bottom: parent.bottom
+                                    text: modelData.label
+                                    color: "#ffffff"
+                                    font.pixelSize: px(23)
+                                    font.bold: active || focused
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: root.listIndex = index
+                                onClicked: {
+                                    root.listIndex = index
+                                    root.activateFocused()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: px(12)
+
+                Text {
+                    text: "RECUPERACIÓN DE VÍDEO"
+                    color: "#8fa2bf"
+                    font.pixelSize: px(13)
+                    font.bold: true
+                    font.letterSpacing: 1.0
+                }
+
+                Rectangle {
+                    objectName: "screenSleepDrmToggle"
+                    readonly property bool focused: root.listIndex === opts.screenSleepOptions.length
+                    width: parent.width
+                    height: px(82)
+                    radius: px(14)
+                    color: focused ? root.accentTint(0.20) : "#1d2533"
+                    border.width: focused ? px(3) : px(1)
+                    border.color: focused ? root.accentColor : "#30394a"
+
+                    Item {
+                        anchors.fill: parent
+                        anchors.leftMargin: px(22)
+                        anchors.rightMargin: px(22)
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: drmSwitch.left
+                            anchors.rightMargin: px(16)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: px(3)
+
+                            Text {
+                                width: parent.width
+                                text: "Recuperación DRM (HDMI 2.0) al despertar"
+                                color: "#ffffff"
+                                font.pixelSize: px(20)
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: "Restablece el enlace de pantalla al salir del modo de reposo"
+                                color: "#a9b3c5"
+                                font.pixelSize: px(14)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Rectangle {
+                            id: drmSwitch
+                            width: px(60)
+                            height: px(32)
+                            radius: height / 2
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: opts.drmWakeReset ? root.accentColor : "#364154"
+
+                            Rectangle {
+                                width: px(24)
+                                height: px(24)
+                                radius: width / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: opts.drmWakeReset ? parent.width - width - px(4) : px(4)
+                                color: "#ffffff"
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: root.listIndex = opts.screenSleepOptions.length
+                        onClicked: {
+                            root.listIndex = opts.screenSleepOptions.length
+                            root.activateFocused()
+                        }
+                    }
                 }
             }
         }
@@ -525,20 +1741,62 @@ Rectangle {
         // Keyboard page
         Rectangle {
             visible: root.page === "keyboard"
-            width: Math.min(parent.width, px(860))
-            height: px(68)
+            objectName: "keyboardToggle"
+            width: Math.min(parent.width, px(920))
+            height: px(86)
             radius: px(14)
-            color: "#252f43"
+            color: root.accentTint(0.18)
             border.width: px(3)
             border.color: root.accentColor
 
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: px(20)
-                text: (opts.keyboardCloseOnAccept ? "☑  " : "☐  ") + "Cerrar el teclado automáticamente al pulsar Aceptar"
-                color: "#ffffff"
-                font.pixelSize: px(20)
+            Item {
+                anchors.fill: parent
+                anchors.leftMargin: px(22)
+                anchors.rightMargin: px(22)
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.right: kbSwitch.left
+                    anchors.rightMargin: px(16)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: px(3)
+
+                    Text {
+                        width: parent.width
+                        text: "Cerrar el teclado automáticamente al pulsar Aceptar"
+                        color: "#ffffff"
+                        font.pixelSize: px(20)
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "Si está desactivado, el teclado permanece abierto para seguir escribiendo"
+                        color: "#a9b3c5"
+                        font.pixelSize: px(14)
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Rectangle {
+                    id: kbSwitch
+                    width: px(60)
+                    height: px(32)
+                    radius: height / 2
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: opts.keyboardCloseOnAccept ? root.accentColor : "#364154"
+
+                    Rectangle {
+                        width: px(24)
+                        height: px(24)
+                        radius: width / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: opts.keyboardCloseOnAccept ? parent.width - width - px(4) : px(4)
+                        color: "#ffffff"
+                    }
+                }
             }
 
             MouseArea {
@@ -631,9 +1889,169 @@ Rectangle {
         }
 
         Text {
-            text: "◀ ▶ ▲ ▼ / NAVEGAR   ·   A / ABRIR O APLICAR   ·   B / VOLVER"
+            text: root.page === "accent"
+                  ? "◀ ▶ ▲ ▼ / ELEGIR BLOQUE    ·    A / ENTRAR O FIJAR    ·    B / VOLVER"
+                  : "◀ ▶ ▲ ▼ / NAVEGAR   ·   A / ABRIR O APLICAR   ·   B / VOLVER"
             color: "#9aa6b8"
             font.pixelSize: px(15)
+        }
+    }
+
+    // Confirmation modal for prerendered particle resize
+    Rectangle {
+        id: prerenderConfirmDialog
+        objectName: "prerenderConfirmDialog"
+        visible: opts.prerenderConfirmVisible
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.05, 0.08, 0.80)
+        z: 50
+
+        Rectangle {
+            width: Math.min(parent.width - px(96), px(620))
+            height: confirmCol.implicitHeight + px(56)
+            radius: px(18)
+            anchors.centerIn: parent
+            color: "#1b2432"
+            border.width: px(2)
+            border.color: root.accentColor
+
+            Column {
+                id: confirmCol
+                anchors.fill: parent
+                anchors.margins: px(28)
+                spacing: px(18)
+
+                Text {
+                    text: "Prerenderizar partículas"
+                    color: "#f6f7fb"
+                    font.pixelSize: px(26)
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    text: "Para cambiar el tamaño a " + Math.round(opts.pendingParticleScale * 100)
+                          + "% es necesario prerenderizar las partículas sobrescribiendo las del tema actual (sin crear ficheros adicionales). ¿Deseas continuar?"
+                    color: "#c8d2e3"
+                    font.pixelSize: px(17)
+                    wrapMode: Text.Wrap
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: px(12)
+
+                    Rectangle {
+                        objectName: "prerenderCancelBtn"
+                        readonly property bool focused: root.prerenderConfirmIndex === 0
+                        width: cancelLbl.implicitWidth + px(36)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.accentTint(0.22) : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: cancelLbl
+                            anchors.centerIn: parent
+                            text: "Cancelar"
+                            color: "#ffffff"
+                            font.pixelSize: px(17)
+                            font.bold: focused
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.prerenderConfirmIndex = 0
+                            onClicked: opts.cancelParticlePrerender()
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "prerenderAcceptBtn"
+                        readonly property bool focused: root.prerenderConfirmIndex === 1
+                        width: acceptLbl.implicitWidth + px(36)
+                        height: px(46)
+                        radius: px(10)
+                        color: focused ? root.accentTint(0.32) : "#273144"
+                        border.width: focused ? px(3) : 1
+                        border.color: focused ? root.accentColor : "#3e4c66"
+
+                        Text {
+                            id: acceptLbl
+                            anchors.centerIn: parent
+                            text: "Aceptar"
+                            color: "#ffffff"
+                            font.pixelSize: px(17)
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: root.prerenderConfirmIndex = 1
+                            onClicked: opts.confirmParticlePrerender()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Progress overlay while prerendering particles
+    Rectangle {
+        id: prerenderProgressOverlay
+        objectName: "prerenderProgressOverlay"
+        visible: opts.prerendering
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.05, 0.08, 0.84)
+        z: 60
+
+        Rectangle {
+            width: Math.min(parent.width - px(96), px(560))
+            height: progCol.implicitHeight + px(56)
+            radius: px(18)
+            anchors.centerIn: parent
+            color: "#1b2432"
+            border.width: px(2)
+            border.color: root.accentColor
+
+            Column {
+                id: progCol
+                anchors.fill: parent
+                anchors.margins: px(28)
+                spacing: px(16)
+
+                Text {
+                    text: "Prerenderizando partículas…"
+                    color: "#f6f7fb"
+                    font.pixelSize: px(24)
+                    font.bold: true
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: px(16)
+                    radius: height / 2
+                    color: "#2b3648"
+
+                    Rectangle {
+                        objectName: "prerenderProgressBar"
+                        width: Math.max(0, Math.min(1, opts.prerenderProgress)) * parent.width
+                        height: parent.height
+                        radius: height / 2
+                        color: root.accentColor
+                    }
+                }
+
+                Text {
+                    objectName: "prerenderProgressText"
+                    text: Math.round(Math.max(0, Math.min(1, opts.prerenderProgress)) * 100) + "% completado"
+                    color: "#c8d2e3"
+                    font.pixelSize: px(16)
+                }
+            }
         }
     }
 }

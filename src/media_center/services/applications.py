@@ -1,11 +1,43 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import webbrowser
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Signal
+
+from ..config import moonlight_ui_scale
+
+
+def with_moonlight_scale(
+    argv: list[str],
+    env: dict[str, str] | None = None,
+    *,
+    ui_scale: float = 1.35,
+) -> tuple[list[str], dict[str, str]]:
+    """Apply explicit Qt UI scaling to Moonlight for both Flatpak and native launches."""
+    scale = max(0.75, min(2.5, float(ui_scale)))
+    scale_arg = f"{scale:g}"
+    launch_argv = list(argv)
+    launch_env = dict(os.environ if env is None else env)
+    scale_vars = {
+        "QT_AUTO_SCREEN_SCALE_FACTOR": "0",
+        "QT_ENABLE_HIGHDPI_SCALING": "0",
+        "QT_SCALE_FACTOR": scale_arg,
+    }
+    launch_env.update(scale_vars)
+    if (
+        len(launch_argv) >= 3
+        and launch_argv[0].endswith("flatpak")
+        and launch_argv[1] == "run"
+    ):
+        extra = [f"--env={key}={value}" for key, value in scale_vars.items()
+                 if not any(arg.startswith(f"--env={key}=") for arg in launch_argv)]
+        if extra:
+            launch_argv = [*launch_argv[:-1], *extra, launch_argv[-1]]
+    return launch_argv, launch_env
 
 
 class ApplicationService(QObject):
@@ -53,7 +85,11 @@ class ApplicationService(QObject):
         return True
 
     def open_moonlight(self) -> bool:
-        return self.launch(self.config["apps"]["moonlight"], wait=True)
+        argv, env = with_moonlight_scale(
+            self.config["apps"]["moonlight"],
+            ui_scale=moonlight_ui_scale(self.config),
+        )
+        return self.launch(argv, wait=True, env=env)
 
     def open_jellyfin(self) -> None:
         url = self.config["apps"]["jellyfin_url"]

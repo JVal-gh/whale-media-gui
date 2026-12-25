@@ -184,6 +184,82 @@ class QmlBackgroundTests(unittest.TestCase):
         view.close()
         view.deleteLater()
 
+    def test_particle_scale_progress_clamping_and_no_extra_files(self):
+        from PySide6.QtCore import QSettings
+        from media_center.ui import qml_background as bg_mod
+        from media_center.ui.prerender_particles import PrerenderParticles, clamp_particle_scale
+
+        self.assertEqual(clamp_particle_scale(0.1), 0.5)
+        self.assertEqual(clamp_particle_scale(5.0), 5.0)
+        self.assertEqual(clamp_particle_scale(9.0), 5.0)
+        self.assertEqual(clamp_particle_scale("bad"), 1.0)
+        self.assertEqual(clamp_particle_scale(1.75), 1.75)
+
+        item = WhaleBackgroundItem()
+        item.setVisible(True)
+        item.setWidth(640)
+        item.setHeight(360)
+
+        # Direct particles mode renders larger footprint with higher particleScale.
+        item.apply("particles")
+        item.suspendRendering()
+        item.particleScale = 0.5
+        small_img = paint_item(item)
+        item.particleScale = 5.0
+        large_img = paint_item(item)
+
+        def non_bg_pixels(image: QImage) -> int:
+            bg = QColor("#05070b")
+            count = 0
+            for y in range(0, image.height(), 2):
+                for x in range(0, image.width(), 2):
+                    if image.pixelColor(x, y) != bg:
+                        count += 1
+            return count
+
+        self.assertGreater(non_bg_pixels(large_img), non_bg_pixels(small_img))
+
+        # Prerendered sprites rebuild in memory with 0->1 progress and create no extra files.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cwd = Path.cwd()
+            try:
+                os.chdir(tmpdir)
+                engine = PrerenderParticles(item._particles)
+                progress_events = []
+                engine.prepare(accent=QColor("#35d5e5"), scale=5.0, progress_callback=lambda d, t: progress_events.append((d, t)))
+                self.assertTrue(progress_events)
+                self.assertEqual(progress_events[-1][0], progress_events[-1][1])
+                self.assertEqual(max(size for size, _level in engine.sprites), 30)
+                engine.advance(100, 640, 360, full_frame=True, accent=QColor("#35d5e5"), scale=5.0)
+                self.assertEqual(len(engine.positions), len(item._particles))
+                old_sprite_keys = set(engine.sprites.keys())
+                step_events = list(engine.iter_prepare(accent=QColor("#35d5e5"), scale=0.75))
+                self.assertEqual(step_events[-1][0], step_events[-1][1])
+                self.assertNotEqual(set(engine.sprites.keys()), old_sprite_keys)
+                self.assertEqual(list(Path(tmpdir).iterdir()), [])
+            finally:
+                os.chdir(cwd)
+
+        # loadFromSettings picks up background/particle_scale and clamps it.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini = Path(tmpdir) / "settings.ini"
+            settings = QSettings(str(ini), QSettings.Format.IniFormat)
+            settings.setValue("background/mode", "particles_prerender")
+            settings.setValue("background/particle_scale", 5.0)
+            settings.sync()
+            with patch.object(bg_mod, "QSettings", lambda *_a, **_kw: QSettings(str(ini), QSettings.Format.IniFormat)):
+                loaded = WhaleBackgroundItem()
+                loaded.setWidth(320)
+                loaded.setHeight(180)
+                loaded.loadFromSettings()
+                self.assertEqual(loaded.mode, "particles_prerender")
+                self.assertAlmostEqual(loaded.particleScale, 5.0)
+                self.assertAlmostEqual(loaded._prerender.scale, 5.0)
+                paint_item(loaded, 320, 180)
+                loaded.particleScale = 1.5
+                self.assertAlmostEqual(loaded.particleScale, 1.5)
+                self.assertAlmostEqual(loaded._prerender.scale, 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()

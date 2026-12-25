@@ -315,12 +315,41 @@ class SupervisorTests(unittest.TestCase):
             self.assertTrue((config_dir / "rc.xml").is_file())
             script_text = session_script.read_text(encoding="utf-8")
             self.assertIn("dbus-run-session -- env -u LD_LIBRARY_PATH flatpak run", script_text)
+            self.assertIn("--env=QT_AUTO_SCREEN_SCALE_FACTOR=0", script_text)
+            self.assertIn("--env=QT_ENABLE_HIGHDPI_SCALING=0", script_text)
+            self.assertIn("--env=QT_SCALE_FACTOR=1.35", script_text)
             self.assertIn("com.moonlight_stream.Moonlight", script_text)
             self.assertIn("/usr/bin/labwc --exit", script_text)
         self.assertNotIn(CONTROLLER_POLICY_ENV, env)
         self.assertNotIn("DISPLAY", env)
         self.assertEqual(env.get("LIBSEAT_BACKEND"), "logind")
         self.assertEqual(controller_policy({CONTROLLER_POLICY_ENV: "invalid"}), "disabled")
+
+    def test_moonlight_ui_scale_override_and_clamping(self):
+        from media_center.config import DEFAULT_MOONLIGHT_UI_SCALE, moonlight_ui_scale
+        from media_center.services.applications import with_moonlight_scale
+
+        self.assertEqual(moonlight_ui_scale({}), DEFAULT_MOONLIGHT_UI_SCALE)
+        self.assertEqual(moonlight_ui_scale({"apps": {"moonlight_scale": "invalid"}}), DEFAULT_MOONLIGHT_UI_SCALE)
+        self.assertEqual(moonlight_ui_scale({"apps": {"moonlight_scale": 5.0}}), 2.5)
+        self.assertEqual(moonlight_ui_scale({"apps": {"moonlight_scale": 0.2}}), 0.75)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(supervisor.shutil, "which", return_value="/usr/bin/labwc"):
+                command, _env = supervisor.moonlight_labwc_launch(Path(directory), ui_scale=1.5)
+            script_text = Path(command[4]).read_text(encoding="utf-8")
+            self.assertIn("--env=QT_SCALE_FACTOR=1.5", script_text)
+
+        argv, env = with_moonlight_scale(
+            ["flatpak", "run", "com.moonlight_stream.Moonlight"],
+            env={"DISPLAY": ":0"},
+            ui_scale=1.5,
+        )
+        self.assertEqual(env["QT_SCALE_FACTOR"], "1.5")
+        self.assertEqual(env["QT_AUTO_SCREEN_SCALE_FACTOR"], "0")
+        self.assertEqual(env["QT_ENABLE_HIGHDPI_SCALING"], "0")
+        self.assertIn("--env=QT_SCALE_FACTOR=1.5", argv)
+        self.assertEqual(argv[-1], "com.moonlight_stream.Moonlight")
 
     def test_native_output_log_and_silent_console_redirect_child_io_and_restore_tty(self):
         with tempfile.TemporaryDirectory() as directory:

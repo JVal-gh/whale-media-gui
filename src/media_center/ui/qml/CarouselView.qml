@@ -75,8 +75,7 @@ Rectangle {
         id: ribbon
         objectName: "strip"
         x: metrics.ribbonMargin
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: metrics.ribbonMargin
+        anchors.verticalCenter: parent.verticalCenter
         spacing: metrics.ribbonSpacing
 
         NumberAnimation {

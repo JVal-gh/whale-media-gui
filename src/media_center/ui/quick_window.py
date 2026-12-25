@@ -19,7 +19,9 @@ from ..handoff import (
 from ..input.controller import Controller
 from ..services.applications import ApplicationService
 from ..services.display_sleep import normalize_screen_sleep_minutes, set_display_dpms
+from ..services.identity import xbox_battery
 from ..services.kiosk import extract_kiosk_url, is_firefox_web_command, wpe_kiosk_launch
+from ..services.query import BackgroundQuery
 from ..services.tile_catalog import (
     TileRevisionConflict, _save_json, carousel_order_path, load_tile_catalog,
     parse_carousel_order, save_carousel_order, save_tile_editor,
@@ -80,6 +82,17 @@ class QuickWindow(QQuickView):
         self.controller.reorder.connect(self.toggle_reorder)
         self.controller.activity.connect(self._controller_activity)
         self.controller.shortcut_requested.connect(self.go_back)
+        self.controller.connected.connect(self._on_controller_connected)
+        self.controller.unavailable.connect(self._on_controller_unavailable)
+        self.controller_connected = False
+        self.controller_name = ""
+        self.controller_battery: int | None = None
+        self._battery_query = BackgroundQuery(self)
+        self._battery_query.ready.connect(self._set_controller_battery)
+        self._battery_timer = QTimer(self)
+        self._battery_timer.setInterval(30000)
+        self._battery_timer.timeout.connect(self._poll_controller_battery)
+        self._battery_timer.start()
         self.whale_controller.moveRequested.connect(self.move_focus)
         self.whale_controller.tileActivated.connect(self._on_tile_activated)
         self.whale_controller.tileSelected.connect(self.select_tile)
@@ -352,6 +365,13 @@ class QuickWindow(QQuickView):
         if props:
             for key, value in props.items():
                 item.setProperty(key, value)
+        options_ctrl = item.findChild(object, "optionsController")
+        if options_ctrl is not None and hasattr(options_ctrl, "persistSettings"):
+            options_ctrl.setProperty("persistSettings", True)
+            if hasattr(options_ctrl, "loadFromSettings"):
+                options_ctrl.loadFromSettings()
+        if options_ctrl is not None and hasattr(options_ctrl, "particleScaleApplied"):
+            options_ctrl.particleScaleApplied.connect(self._apply_particle_scale)
         if hasattr(item, "confirmed"):
             item.confirmed.connect(self.perform_confirmed_action)
         for sig_name in ("closed", "cancelled", "finished"):
@@ -399,6 +419,14 @@ class QuickWindow(QQuickView):
         address = self.settings.value("controller/address", "")
         self._resync_runner.start(str(address or ""))
 
+    def _apply_particle_scale(self, scale: float):
+        bg = self.rootObject().findChild(object, "backgroundLayer")
+        if bg is None:
+            return
+        if hasattr(bg, "loadFromSettings"):
+            bg.loadFromSettings()
+        bg.setProperty("particleScale", float(scale))
+
     def _on_resync_progress(self, message):
         item = self._overlay_item()
         if item is not None and hasattr(item, "showProgress"):
@@ -407,11 +435,36 @@ class QuickWindow(QQuickView):
     def _on_resync_finished(self, success, message, new_address=""):
         if success and new_address:
             self.settings.setValue("controller/address", new_address)
+            self.settings.sync()
         if hasattr(self.controller, "resume_after_resync"):
             self.controller.resume_after_resync()
         item = self._overlay_item()
         if item is not None and hasattr(item, "showComplete"):
             item.showComplete(bool(success), message)
+
+    def _on_controller_connected(self, name: str):
+        self.controller_connected = True
+        self.controller_name = str(name or "")
+        self.controller_battery = None
+        self.whale_controller.set_controller_status(True, None, self.controller_name)
+        self._battery_query.request(xbox_battery, replace=True)
+
+    def _on_controller_unavailable(self, _reason: str = ""):
+        self.controller_connected = False
+        self.controller_name = ""
+        self.controller_battery = None
+        self.whale_controller.set_controller_status(False, None, "")
+
+    def _poll_controller_battery(self):
+        if self.controller_connected:
+            self._battery_query.request(xbox_battery)
+
+    def _set_controller_battery(self, level):
+        if self.controller_connected:
+            self.controller_battery = None if level is None else int(level)
+            self.whale_controller.set_controller_status(
+                True, self.controller_battery, self.controller_name
+            )
 
     def _open_volume_configurator(self):
         try:
@@ -569,6 +622,7 @@ class QuickWindow(QQuickView):
         self.sleeping = True
         self._sleep_elapsed.start()
         self.sleep_timer.stop()
+        self._battery_timer.stop()
         self.whale_controller.set_suspended(True)
         self.rootObject().setProperty("sleeping", True)
         set_display_dpms(False, native_display=self.native_display)
@@ -583,6 +637,7 @@ class QuickWindow(QQuickView):
         self.sleeping = False
         self.rootObject().setProperty("sleeping", False)
         self.whale_controller.set_suspended(False)
+        self._battery_timer.start()
         self._reset_sleep_timer()
 
     def request_handoff(self, action, tile_id, extra=None):
@@ -634,9 +689,11 @@ class QuickWindow(QQuickView):
     def _finish_with_curtain(self, status):
         if self.exit_status is not None:
             return
+        self.settings.sync()
         self.exit_status = status
         self.controller.release()
         self.sleep_timer.stop()
+        self._battery_timer.stop()
         self.whale_controller.set_suspended(True)
         self.rootObject().setProperty("closing", True)
         if not self.isExposed() or self.sleeping:

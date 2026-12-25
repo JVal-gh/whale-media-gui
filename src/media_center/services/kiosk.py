@@ -17,6 +17,21 @@ from ..x11 import close_windows_for_pid
 
 WEB_KIOSK_ROOT = Path.home() / ".local" / "share" / "media-center-ui" / "wpe-kiosk"
 
+MIN_WEB_ZOOM = 0.5
+MAX_WEB_ZOOM = 2.5
+DEFAULT_WEB_ZOOM = 1.0
+
+
+def clamp_web_zoom(value: float | None) -> float:
+    """Clamp a Cog web zoom factor to a safe interactive range."""
+    if value is None:
+        return DEFAULT_WEB_ZOOM
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_WEB_ZOOM
+    return max(MIN_WEB_ZOOM, min(MAX_WEB_ZOOM, round(numeric, 2)))
+
 _WAYLAND_STRIP_ENV_KEYS = (
     "DISPLAY",
     "WAYLAND_DISPLAY",
@@ -141,6 +156,7 @@ def _write_labwc_session(
     title: str,
     accent: str,
     scale: float | None = None,
+    zoom: float | None = None,
     overlay_controls: bool = True,
     keyboard_close_on_accept: bool = False,
     controller_policy: str = "disabled",
@@ -162,6 +178,7 @@ def _write_labwc_session(
         "--accent",
         accent or "#88a9ff",
         *(["--scale", f"{scale:g}"] if scale else []),
+        *(["--zoom", f"{clamp_web_zoom(zoom):g}"] if zoom is not None else []),
         *([] if overlay_controls else ["--no-menu"]),
         *(["--close-on-accept"] if keyboard_close_on_accept else []),
         "--exit-cmd",
@@ -204,6 +221,7 @@ def wpe_kiosk_launch(
     base_env: Mapping[str, str] | None = None,
     create_dirs: bool = True,
     scale: float | None = None,
+    zoom: float | None = None,
     overlay_controls: bool = True,
     keyboard_close_on_accept: bool = False,
     controller_policy: str | None = None,
@@ -217,13 +235,19 @@ def wpe_kiosk_launch(
     cog_bin = shutil.which("cog") or "cog"
     labwc_bin = shutil.which("labwc") or "labwc"
 
+    effective_zoom = clamp_web_zoom(zoom) if zoom is not None else None
+    cog_scale = (
+        round((scale or 1.0) * effective_zoom, 2)
+        if effective_zoom is not None
+        else scale
+    )
     cog_command = [
         cog_bin,
         "--platform=wl",
         "--enable-media-capabilities=true",
         "--webprocess-failure=exit",
         f"--cookie-jar=sqlite:{cookies_path}",
-        *([f"--scale={scale:g}"] if scale else []),
+        *([f"--scale={cog_scale:g}"] if cog_scale else []),
         url.strip(),
     ]
 
@@ -253,6 +277,7 @@ def wpe_kiosk_launch(
                 title=title,
                 accent=accent,
                 scale=scale,
+                zoom=effective_zoom,
                 overlay_controls=overlay_controls,
                 keyboard_close_on_accept=keyboard_close_on_accept,
                 controller_policy=bar_policy,

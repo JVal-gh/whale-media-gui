@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from .drm_hotplug import DrmHotplugMonitor, reset_drm_outputs
+from .config import DEFAULT_MOONLIGHT_UI_SCALE, load_config, moonlight_ui_scale
 from .handoff import (
     ACTIONS_ENV, CONTROLLER_POLICY_ENV, DRM_HOTPLUG_RESTART_STATUS, HANDOFF_EXIT_STATUS,
     MOONLIGHT_COMMAND, READY_FD_ENV, REQUEST_PATH_ENV,
@@ -500,18 +501,28 @@ def launch_eglfs(command: list[str], *, env=None, handoff_status=None, recovery:
     return restore_lightdm() if recovery.recover_lightdm else 1
 
 
-def moonlight_labwc_launch(config_dir: Path) -> tuple[list[str], dict[str, str]]:
+def moonlight_labwc_launch(
+    config_dir: Path,
+    *,
+    ui_scale: float | None = None,
+) -> tuple[list[str], dict[str, str]]:
     """Build a standalone labwc session that runs Moonlight natively on Wayland."""
     config_dir = Path(config_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "rc.xml").write_text(_MOONLIGHT_LABWC_RC_XML, encoding="utf-8")
 
+    scale = DEFAULT_MOONLIGHT_UI_SCALE if ui_scale is None else max(0.75, min(2.5, float(ui_scale)))
+    scale_arg = f"{scale:g}"
     labwc_bin = shutil.which("labwc") or "labwc"
     moonlight_cmd = [
         # Start the session bus after labwc has exported its Wayland display.
         # Portal backends activated on this bus inherit that same display.
         "dbus-run-session", "--", "env", "-u", "LD_LIBRARY_PATH", *MOONLIGHT_COMMAND[:2],
-        "--nosocket=x11", "--nosocket=fallback-x11", "--env=QT_QPA_PLATFORM=wayland",
+        "--nosocket=x11", "--nosocket=fallback-x11",
+        "--env=QT_QPA_PLATFORM=wayland",
+        "--env=QT_AUTO_SCREEN_SCALE_FACTOR=0",
+        "--env=QT_ENABLE_HIGHDPI_SCALING=0",
+        f"--env=QT_SCALE_FACTOR={scale_arg}",
         MOONLIGHT_COMMAND[-1],
     ]
     session_script = config_dir / "session.sh"
@@ -545,9 +556,9 @@ def supervise_session(command, label, **options) -> int:
         return supervise(command, label, **options)
 
 
-def run_moonlight() -> int:
+def run_moonlight(ui_scale: float | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="whale-moonlight-labwc-") as directory:
-        command, env = moonlight_labwc_launch(Path(directory))
+        command, env = moonlight_labwc_launch(Path(directory), ui_scale=ui_scale)
         return supervise_session(command, "Moonlight on labwc", env=env)
 
 
@@ -744,7 +755,8 @@ def main(argv: list[str] | None = None) -> int:
             for executable in ("labwc", "flatpak"):
                 if shutil.which(executable) is None:
                     parser.error(f"--moonlight-labwc requires {executable} in PATH")
-            actions["moonlight"] = run_moonlight
+            moonlight_scale = moonlight_ui_scale(load_config(args.config))
+            actions["moonlight"] = lambda: run_moonlight(moonlight_scale)
         if args.web_kiosk:
             if args.platform != "eglfs":
                 parser.error("--web-kiosk requires --platform eglfs")

@@ -8,11 +8,100 @@ Item {
     readonly property var actions: ["options", "close", "logout", "sleep", "reboot", "poweroff"]
     readonly property var captions: ["Opciones", "Cerrar Media Center", "Cerrar sesión", "Suspender pantalla", "Reiniciar", "Apagar"]
     readonly property var symbols: ["⚙", "×", "⇥", "☽", "↻", "⏻"]
+    readonly property bool suspended: whale ? whale.suspended : false
+    property int hoveredIndex: -1
+    readonly property bool expanded: header.selected >= 0 || header.hoveredIndex >= 0 || controlsHover.hovered
+    property real expandProgress: 0.0
+    readonly property int activeCaptionIndex: header.hoveredIndex >= 0 ? header.hoveredIndex : header.selected
+    readonly property string targetCaption: activeCaptionIndex >= 0 && activeCaptionIndex < header.captions.length
+        ? header.captions[activeCaptionIndex]
+        : ""
+    property string displayedCaption: ""
     property date now: new Date()
+
+    ThemeMetrics {
+        id: metrics
+        scaleFactor: header.scaleFactor
+        accent: whale ? whale.accentColor : "#91adff"
+        activeFill: whale ? whale.activeFillColor : "#344968"
+    }
+
+    function dropdownOpacity(index) {
+        if (index === 0)
+            return 1.0
+        var step = 45
+        var span = 120
+        var local = Math.max(0.0, Math.min(1.0, (header.expandProgress * 300 - (index - 1) * step) / span))
+        return local * local * (3 - 2 * local)
+    }
+
+    NumberAnimation {
+        id: expandAnimation
+        target: header
+        property: "expandProgress"
+        duration: 300
+        easing.type: Easing.Linear
+    }
+
+    onExpandedChanged: {
+        var target = expanded ? 1.0 : 0.0
+        expandAnimation.stop()
+        if (suspended) {
+            expandProgress = target
+            return
+        }
+        expandAnimation.from = expandProgress
+        expandAnimation.to = target
+        expandAnimation.duration = Math.max(1, Math.round(300 * Math.abs(target - expandProgress)))
+        expandAnimation.start()
+    }
+
+    NumberAnimation {
+        id: captionAnimation
+        target: captionText
+        property: "opacity"
+        duration: 170
+        easing.type: Easing.InOutCubic
+    }
+
+    onTargetCaptionChanged: {
+        captionAnimation.stop()
+        if (suspended) {
+            displayedCaption = targetCaption
+            captionText.opacity = targetCaption.length > 0 ? 1.0 : 0.0
+            return
+        }
+        if (targetCaption.length > 0) {
+            displayedCaption = targetCaption
+            captionAnimation.from = 0.0
+            captionAnimation.to = 1.0
+        } else {
+            captionAnimation.from = captionText.opacity
+            captionAnimation.to = 0.0
+        }
+        captionAnimation.start()
+    }
+
+    onSuspendedChanged: {
+        if (suspended) {
+            expandAnimation.stop()
+            expandProgress = expanded ? 1.0 : 0.0
+            captionAnimation.stop()
+            displayedCaption = targetCaption
+            captionText.opacity = targetCaption.length > 0 ? 1.0 : 0.0
+        }
+    }
+
+    Component.onCompleted: {
+        expandProgress = expanded ? 1.0 : 0.0
+        displayedCaption = targetCaption
+        captionText.opacity = targetCaption.length > 0 ? 1.0 : 0.0
+    }
+
     Timer {
         interval: 1000
         repeat: true
-        running: header.visible && !whale.suspended
+        running: header.visible && !header.suspended
         onTriggered: header.now = new Date()
     }
     Text {
@@ -30,40 +119,84 @@ Item {
             font.pixelSize: 30 * header.scaleFactor
         }
         Text {
+            id: captionText
+            objectName: "headerCaption"
             anchors.right: parent.right
-            text: header.selected >= 0 ? header.captions[header.selected] : ""
+            text: header.displayedCaption
             color: "#adb7c7"
             font.pixelSize: 16 * header.scaleFactor
         }
     }
     Column {
         id: controls
+        objectName: "headerControls"
         anchors.right: parent.right
-        HoverHandler { id: hover }
+        spacing: Math.round(6 * header.scaleFactor)
+        HoverHandler {
+            id: controlsHover
+            enabled: header.expanded
+        }
         Repeater {
             model: header.actions
-            delegate: Rectangle {
+            delegate: Item {
+                id: slot
                 required property int index
                 required property string modelData
-                visible: index === 0 || header.selected >= 0 || hover.hovered
-                width: 60 * header.scaleFactor
-                height: 54 * header.scaleFactor
-                radius: 8 * header.scaleFactor
-                color: header.selected === index || mouse.containsMouse ? whale.activeFillColor : "#252c39"
-                Accessible.name: header.captions[index]
-                Accessible.role: Accessible.Button
-                Accessible.onPressAction: header.actionRequested(modelData)
-                Text {
-                    anchors.centerIn: parent
-                    text: header.symbols[index]
-                    color: "white"
-                    font.pixelSize: 24 * header.scaleFactor
+                readonly property real fadeValue: header.dropdownOpacity(index)
+                readonly property bool isDropdown: index > 0
+                readonly property bool focused: header.selected === index
+                readonly property bool hovered: mouse.containsMouse
+                readonly property bool active: focused || hovered
+                readonly property bool highlighted: active || (index === 0 && header.expanded)
+
+                objectName: "headerAction" + index
+                width: Math.round(60 * header.scaleFactor)
+                height: Math.round(54 * header.scaleFactor)
+                visible: !isDropdown || fadeValue > 0.001
+                enabled: !isDropdown || header.expanded
+                opacity: fadeValue
+
+                Rectangle {
+                    id: face
+                    objectName: "headerButton" + slot.index
+                    anchors.fill: parent
+                    anchors.margins: slot.highlighted ? 0 : Math.round(3 * header.scaleFactor)
+                    transform: Translate {
+                        y: slot.isDropdown ? Math.round((1.0 - slot.fadeValue) * -8 * header.scaleFactor) : 0
+                    }
+                    radius: Math.round(14 * header.scaleFactor)
+                    color: slot.highlighted ? metrics.activeFill : metrics.inactiveFill
+                    border.color: slot.highlighted ? metrics.accent : "#30394a"
+                    border.width: slot.highlighted
+                        ? Math.max(2, Math.round(3 * header.scaleFactor))
+                        : Math.max(1, Math.round(2 * header.scaleFactor))
+
+                    Behavior on anchors.margins { enabled: !header.suspended; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                    Behavior on color { enabled: !header.suspended; ColorAnimation { duration: 160 } }
+                    Behavior on border.color { enabled: !header.suspended; ColorAnimation { duration: 160 } }
+                    Behavior on border.width { enabled: !header.suspended; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: header.symbols[slot.index]
+                        color: slot.highlighted ? "#ffffff" : "#eef1f7"
+                        font.pixelSize: Math.round(24 * header.scaleFactor)
+                        Behavior on color { enabled: !header.suspended; ColorAnimation { duration: 160 } }
+                    }
                 }
+
+                Accessible.name: header.captions[slot.index]
+                Accessible.role: Accessible.Button
+                Accessible.onPressAction: header.actionRequested(slot.modelData)
+
                 MouseArea {
                     id: mouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: header.actionRequested(modelData)
+                    enabled: slot.enabled
+                    onEntered: header.hoveredIndex = slot.index
+                    onExited: if (header.hoveredIndex === slot.index) header.hoveredIndex = -1
+                    onClicked: header.actionRequested(slot.modelData)
                 }
             }
         }

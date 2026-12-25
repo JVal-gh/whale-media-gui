@@ -40,6 +40,7 @@ class KioskOverlayCliTests(unittest.TestCase):
             accent="#88a9ff",
             exit_command="labwc --exit",
             scale=None,
+            zoom=1.0,
             no_menu=True,
             close_on_accept=False,
         )
@@ -55,9 +56,40 @@ class KioskOverlayCliTests(unittest.TestCase):
             accent="#88a9ff",
             exit_command="labwc --exit",
             scale=None,
+            zoom=1.0,
             no_menu=False,
             close_on_accept=True,
         )
+
+    def test_zoom_flag_and_wpe_kiosk_launch(self):
+        args = kiosk_bar.build_parser().parse_args(["--zoom", "1.3"])
+        self.assertEqual(args.zoom, 1.3)
+        with patch.object(kiosk_bar, "run_bar", return_value=0) as mock_run:
+            rc = kiosk_bar.main(["--title", "Web", "--zoom", "1.3"])
+        self.assertEqual(rc, 0)
+        mock_run.assert_called_once_with(
+            title="Web",
+            accent="#88a9ff",
+            exit_command="labwc --exit",
+            scale=None,
+            zoom=1.3,
+            no_menu=False,
+            close_on_accept=False,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            profile_root = Path(directory)
+            _cmd, _env = kiosk.wpe_kiosk_launch(
+                "https://example.com",
+                title="ZoomTest",
+                use_labwc=True,
+                nested=True,
+                scale=2.0,
+                zoom=1.2,
+                profile_root=profile_root,
+            )
+            session = (profile_root / "labwc" / "session.sh").read_text(encoding="utf-8")
+            self.assertIn("--scale=2.4", session)
+            self.assertIn("--zoom 1.2", session)
 
     def test_wpe_kiosk_launch_forwards_close_on_accept(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -137,6 +169,11 @@ class KioskWtypeInjectionTests(unittest.TestCase):
         self.assertEqual(kiosk_bar.build_wtype_command("Aceptar"), ["wtype", "-k", "Return"])
         self.assertEqual(kiosk_bar.build_wtype_command("Tab"), ["wtype", "-k", "Tab"])
         self.assertEqual(kiosk_bar.build_wtype_command("Shift+Tab"), ["wtype", "-M", "shift", "-k", "Tab", "-m", "shift"])
+        self.assertEqual(kiosk_bar.build_wtype_command("ZoomIn"), ["wtype", "-M", "ctrl", "-k", "equal", "-m", "ctrl"])
+        self.assertEqual(kiosk_bar.build_wtype_command("Ctrl+equal"), ["wtype", "-M", "ctrl", "-k", "equal", "-m", "ctrl"])
+        self.assertEqual(kiosk_bar.build_wtype_command("Ctrl+plus"), ["wtype", "-M", "ctrl", "-k", "plus", "-m", "ctrl"])
+        self.assertEqual(kiosk_bar.build_wtype_command("ZoomOut"), ["wtype", "-M", "ctrl", "-k", "minus", "-m", "ctrl"])
+        self.assertEqual(kiosk_bar.build_wtype_command("ZoomReset"), ["wtype", "-M", "ctrl", "-k", "0", "-m", "ctrl"])
         self.assertEqual(kiosk_bar.build_wtype_command("Up"), ["wtype", "-k", "Up"])
         self.assertEqual(kiosk_bar.build_wtype_command("Down"), ["wtype", "-k", "Down"])
         self.assertEqual(kiosk_bar.build_wtype_command("Left"), ["wtype", "-k", "Left"])
@@ -357,6 +394,401 @@ class WaylandControllerBridgeTests(unittest.TestCase):
                 "back",
             ],
         )
+
+
+class _FakeStyleContext:
+    def __init__(self):
+        self.classes = set()
+
+    def add_class(self, name):
+        self.classes.add(name)
+
+    def remove_class(self, name):
+        self.classes.discard(name)
+
+
+class _FakeDisplay:
+    def __init__(self):
+        self.sync_calls = 0
+
+    def sync(self):
+        self.sync_calls += 1
+
+
+class _FakeWidget:
+    def __init__(self, label=None, **kwargs):
+        del kwargs
+        self.label = label
+        self.name = None
+        self.can_focus = None
+        self.children = []
+        self.signals = {}
+        self.style_context = _FakeStyleContext()
+        self.visible = False
+        self.display = _FakeDisplay()
+
+    def set_name(self, name):
+        self.name = name
+
+    def set_decorated(self, _value):
+        pass
+
+    def set_resizable(self, _value):
+        pass
+
+    def set_can_focus(self, value):
+        self.can_focus = bool(value)
+
+    def set_margin_start(self, _v):
+        pass
+
+    def set_margin_end(self, _v):
+        pass
+
+    def set_margin_top(self, _v):
+        pass
+
+    def set_margin_bottom(self, _v):
+        pass
+
+    def set_size_request(self, _w, _h):
+        pass
+
+    def set_row_spacing(self, _v):
+        pass
+
+    def set_column_spacing(self, _v):
+        pass
+
+    def set_column_homogeneous(self, _v):
+        pass
+
+    def set_xalign(self, _v):
+        pass
+
+    def set_label(self, label):
+        self.label = label
+
+    def get_style_context(self):
+        return self.style_context
+
+    def get_display(self):
+        return self.display
+
+    def add(self, child):
+        self.children.append(child)
+
+    def pack_start(self, child, *_args):
+        self.children.append(child)
+
+    def pack_end(self, child, *_args):
+        self.children.append(child)
+
+    def attach(self, child, *_args):
+        self.children.append(child)
+
+    def get_children(self):
+        return list(self.children)
+
+    def remove(self, child):
+        self.children.remove(child)
+
+    def connect(self, signal_name, callback):
+        self.signals.setdefault(signal_name, []).append(callback)
+
+    def clicked(self):
+        for cb in self.signals.get("clicked", []):
+            cb(self)
+
+    def emit_key(self, keyval, state=0):
+        ev = SimpleNamespace(keyval=keyval, state=state)
+        handled = False
+        for cb in self.signals.get("key-press-event", []):
+            if cb(self, ev):
+                handled = True
+        return handled
+
+    def show_all(self):
+        self.visible = True
+
+    def hide(self):
+        self.visible = False
+
+
+class _FakeGtk:
+    class WindowType:
+        TOPLEVEL = 0
+
+    class Orientation:
+        VERTICAL = 0
+        HORIZONTAL = 1
+
+    Window = _FakeWidget
+    Box = _FakeWidget
+    Grid = _FakeWidget
+    Button = _FakeWidget
+    Label = _FakeWidget
+
+
+class _FakeLayerShell:
+    class Layer:
+        TOP = 2
+        OVERLAY = 3
+
+    class Edge:
+        TOP = 0
+        BOTTOM = 1
+        LEFT = 2
+        RIGHT = 3
+
+    class KeyboardMode:
+        NONE = 0
+        EXCLUSIVE = 1
+        ON_DEMAND = 2
+
+    def __init__(self):
+        self.modes = {}
+        self.mode_history = []
+
+    def init_for_window(self, window):
+        self.modes[id(window)] = None
+
+    def set_namespace(self, _window, _ns):
+        pass
+
+    def set_layer(self, _window, _layer):
+        pass
+
+    def set_anchor(self, _window, _edge, _anchor):
+        pass
+
+    def set_margin(self, _window, _edge, _margin):
+        pass
+
+    def set_keyboard_mode(self, window, mode):
+        self.modes[id(window)] = mode
+        self.mode_history.append((window.name, mode))
+
+
+class _FakeGLib:
+    def __init__(self):
+        self.timeouts = []
+
+    def timeout_add(self, delay_ms, callback):
+        self.timeouts.append((delay_ms, callback))
+        return len(self.timeouts)
+
+    def run_pending(self, max_steps=10):
+        steps = 0
+        while self.timeouts and steps < max_steps:
+            _delay, cb = self.timeouts.pop(0)
+            steps += 1
+            if cb():
+                self.timeouts.append((_delay, cb))
+
+
+class _FakeProc:
+    def __init__(self, polls):
+        self._polls = list(polls)
+
+    def poll(self):
+        if len(self._polls) > 1:
+            return self._polls.pop(0)
+        return self._polls[0]
+
+
+class WaylandOverlayFocusTests(unittest.TestCase):
+    def test_shortcut_menu_claims_exclusive_focus_and_handles_keys(self):
+        layer = _FakeLayerShell()
+        actions = []
+        menu = kiosk_bar.WaylandShortcutMenu(
+            _FakeGtk,
+            layer,
+            on_return=lambda: actions.append("return"),
+            on_toggle_keyboard=lambda: actions.append("keyboard"),
+        )
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.NONE)
+        self.assertTrue(menu.window.can_focus)
+        self.assertFalse(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+
+        menu.show()
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.EXCLUSIVE)
+        self.assertGreaterEqual(menu.window.display.sync_calls, 1)
+        self.assertEqual(menu.selected_index, 0)
+
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertEqual(menu.selected_index, 1)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_UP))
+        self.assertEqual(menu.selected_index, 0)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RIGHT))
+        self.assertEqual(menu.selected_index, 1)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_LEFT))
+        self.assertEqual(menu.selected_index, 0)
+
+        # Ignored key returns False.
+        self.assertFalse(menu.window.emit_key(ord("a")))
+
+        # Enter triggers focused item and releases focus.
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RETURN))
+        self.assertEqual(actions, ["return"])
+        self.assertFalse(menu.is_visible)
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.NONE)
+
+        # Re-open, move to keyboard button, trigger with KP_Enter.
+        menu.show()
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.EXCLUSIVE)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_KP_ENTER))
+        self.assertEqual(actions, ["return", "keyboard"])
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.NONE)
+
+        # Re-open and cancel with Escape.
+        menu.show()
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_ESCAPE))
+        self.assertFalse(menu.is_visible)
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.NONE)
+
+    def test_keyboard_focus_navigation_and_wtype_focus_release(self):
+        layer = _FakeLayerShell()
+        glib = _FakeGLib()
+        keyboard = kiosk_bar.WaylandKeyboard(_FakeGtk, layer, GLib=glib)
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.NONE)
+        self.assertTrue(keyboard.window.can_focus)
+
+        keyboard.show()
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.EXCLUSIVE)
+        self.assertEqual(keyboard.backend.focused_spec().key, "1")
+
+        # Navigate to 'q' (down from '1').
+        self.assertTrue(keyboard.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertEqual(keyboard.backend.focused_spec().key, "q")
+
+        spawned = []
+
+        def fake_popen(cmd, **_kwargs):
+            spawned.append(cmd)
+            return _FakeProc([None, 0])
+
+        with patch.object(kiosk_bar.subprocess, "Popen", side_effect=fake_popen):
+            self.assertTrue(keyboard.window.emit_key(kiosk_bar._KEY_RETURN))
+            # Focus is released before wtype runs so the underlying client receives the key.
+            self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.NONE)
+            glib.run_pending()
+
+        self.assertEqual(spawned, [["wtype", "--", "q"]])
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.EXCLUSIVE)
+
+        # Tab and Shift+Tab inject through the same focus-releasing path.
+        spawned.clear()
+        with patch.object(kiosk_bar.subprocess, "Popen", side_effect=fake_popen):
+            self.assertTrue(keyboard.window.emit_key(kiosk_bar._KEY_TAB))
+            self.assertTrue(keyboard.window.emit_key(kiosk_bar._KEY_ISO_LEFT_TAB))
+            glib.run_pending(max_steps=20)
+        self.assertEqual(
+            spawned,
+            [
+                ["wtype", "-k", "Tab"],
+                ["wtype", "-M", "shift", "-k", "Tab", "-m", "shift"],
+            ],
+        )
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.EXCLUSIVE)
+
+        # Escape closes keyboard and restores NONE.
+        self.assertTrue(keyboard.window.emit_key(kiosk_bar._KEY_ESCAPE))
+        self.assertFalse(keyboard.is_visible)
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.NONE)
+
+    def test_keyboard_close_on_accept_preserves_order_and_releases_focus(self):
+        layer = _FakeLayerShell()
+        glib = _FakeGLib()
+        keyboard = kiosk_bar.WaylandKeyboard(_FakeGtk, layer, close_on_accept=True, GLib=glib)
+        keyboard.show()
+
+        spawned = []
+
+        def fake_popen(cmd, **_kwargs):
+            spawned.append(cmd)
+            return _FakeProc([0])
+
+        with patch.object(kiosk_bar.subprocess, "Popen", side_effect=fake_popen):
+            keyboard.press_key("a")
+            keyboard.press_key("Aceptar")
+            self.assertFalse(keyboard.is_visible)
+            self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.NONE)
+            glib.run_pending(max_steps=20)
+
+        self.assertEqual(spawned, [["wtype", "--", "a"], ["wtype", "-k", "Return"]])
+        self.assertEqual(layer.modes[id(keyboard.window)], layer.KeyboardMode.NONE)
+
+    def test_shortcut_menu_zoom_controls_and_focus_release(self):
+        layer = _FakeLayerShell()
+        glib = _FakeGLib()
+        menu = kiosk_bar.WaylandShortcutMenu(_FakeGtk, layer, zoom=1.0, GLib=glib)
+        menu.show()
+
+        # Move down to keyboard button (1), then down to zoom row (default reset=3).
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertEqual(menu.selected_index, 1)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertEqual(menu.selected_index, 3)
+
+        spawned = []
+
+        def fake_popen(cmd, **_kwargs):
+            spawned.append(cmd)
+            return _FakeProc([None, 0])
+
+        with patch.object(kiosk_bar.subprocess, "Popen", side_effect=fake_popen):
+            # Move right to '+' (4) and activate twice.
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RIGHT))
+            self.assertEqual(menu.selected_index, 4)
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RETURN))
+            self.assertTrue(menu.is_visible)
+            self.assertEqual(menu.zoom_level, 1.1)
+            self.assertEqual(menu.zoom_reset_btn.label, "110%")
+            self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.NONE)
+            glib.run_pending(max_steps=20)
+            self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.EXCLUSIVE)
+
+            # Move left to '100%' (3) -> left to '−' (2) and zoom out.
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_LEFT))
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_LEFT))
+            self.assertEqual(menu.selected_index, 2)
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_SPACE))
+            self.assertEqual(menu.zoom_level, 1.0)
+            self.assertEqual(menu.zoom_reset_btn.label, "100%")
+            glib.run_pending(max_steps=20)
+
+            # Move right to reset (3) and activate.
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RIGHT))
+            self.assertEqual(menu.selected_index, 3)
+            menu.zoom_level = 1.4
+            self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_RETURN))
+            self.assertEqual(menu.zoom_level, 1.0)
+            self.assertEqual(menu.zoom_reset_btn.label, "100%")
+            glib.run_pending(max_steps=20)
+
+        self.assertEqual(
+            spawned,
+            [
+                ["wtype", "-M", "ctrl", "-k", "equal", "-m", "ctrl"],
+                ["wtype", "-M", "ctrl", "-k", "minus", "-m", "ctrl"],
+                ["wtype", "-M", "ctrl", "-k", "0", "-m", "ctrl"],
+            ],
+        )
+        self.assertEqual(layer.modes[id(menu.window)], layer.KeyboardMode.EXCLUSIVE)
+
+        # Clamping respects [0.5, 2.5].
+        menu.zoom_level = kiosk.MAX_WEB_ZOOM
+        self.assertEqual(menu.zoom_in(), kiosk.MAX_WEB_ZOOM)
+        menu.zoom_level = kiosk.MIN_WEB_ZOOM
+        self.assertEqual(menu.zoom_out(), kiosk.MIN_WEB_ZOOM)
+
+        # Up from zoom row remembers last zoom index (3) and returns to keyboard button (1).
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_UP))
+        self.assertEqual(menu.selected_index, 1)
+        self.assertTrue(menu.window.emit_key(kiosk_bar._KEY_DOWN))
+        self.assertEqual(menu.selected_index, 3)
 
 
 if __name__ == "__main__":

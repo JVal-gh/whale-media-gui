@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 
-from PySide6.QtCore import Property, QObject, QSettings, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSettings, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtQml import qmlRegisterType
 
@@ -24,20 +24,45 @@ TEXT_KEYBOARD_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "TextKeyboardOverlay.qml"
 THEME_OPTIONS_OVERLAY_QML_PATH = OVERLAYS_QML_DIR / "ThemeOptionsOverlay.qml"
 
 _VALID_BG_MODES = ("none", "particles", "image", "system", "particles_prerender")
-_ACCENT_SWATCHES = (
-    "#91adff",
-    "#5b9dff",
-    "#35d5e5",
-    "#49d783",
-    "#ffd36b",
-    "#ff9f43",
-    "#ff6b6b",
-    "#c084fc",
-    "#f472b6",
-    "#a3e635",
-    "#e2e8f0",
-    "#7dd3fc",
-)
+MIN_PARTICLE_SCALE = 0.5
+MAX_PARTICLE_SCALE = 5.0
+DEFAULT_PARTICLE_SCALE = 1.0
+PARTICLE_SCALE_STEP = 0.25
+
+
+def _clamp_particle_scale(value: object) -> float:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_PARTICLE_SCALE
+    return round(max(MIN_PARTICLE_SCALE, min(MAX_PARTICLE_SCALE, numeric)), 2)
+
+
+ACCENT_COLOR_COLUMNS = 24
+ACCENT_COLOR_ROWS = 17
+
+
+def _build_accent_swatches() -> tuple[str, ...]:
+    """Generate the continuous 24x17 grayscale + HSV accent palette."""
+    hues = [195 + 15 * col for col in range(ACCENT_COLOR_COLUMNS)]
+    colors = [
+        QColor.fromHsv(0, 0, round(255 * (ACCENT_COLOR_COLUMNS - 1 - col) / (ACCENT_COLOR_COLUMNS - 1))).name()
+        for col in range(ACCENT_COLOR_COLUMNS)
+    ]
+    colors.extend(
+        QColor.fromHsv(
+            hue % 360,
+            round(255 * (1 - max(0, row - 7) / 9)),
+            round(55 + 200 * min(row, 7) / 7) if row <= 7 else 255,
+        ).name()
+        for row in range(ACCENT_COLOR_ROWS - 1)
+        for hue in hues
+    )
+    return tuple(colors)
+
+
+_ACCENT_SWATCHES = _build_accent_swatches()
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _REGISTERED = False
 
 
@@ -226,6 +251,12 @@ class QmlOptionsController(QObject):
     kioskOverlayControlsChanged = Signal()
     backgroundModeChanged = Signal()
     backgroundImageChanged = Signal()
+    particleScaleChanged = Signal()
+    pendingParticleScaleChanged = Signal()
+    particleDraftActiveChanged = Signal()
+    prerenderConfirmVisibleChanged = Signal()
+    prerenderingChanged = Signal()
+    prerenderProgressChanged = Signal()
     accentColorChanged = Signal()
     storagePathChanged = Signal()
     storageVisibleChanged = Signal()
@@ -238,6 +269,7 @@ class QmlOptionsController(QObject):
     languageApplied = Signal(str)
     accentApplied = Signal(str)
     backgroundApplied = Signal(str, str)
+    particleScaleApplied = Signal(float)
     screenSleepApplied = Signal(int, bool)
     graphicsToggled = Signal(bool)
     kioskOverlayToggled = Signal(bool)
@@ -258,6 +290,18 @@ class QmlOptionsController(QObject):
         self._kiosk_overlay_controls = True
         self._background_mode = "none"
         self._background_image = ""
+        self._particle_scale = DEFAULT_PARTICLE_SCALE
+        self._pending_particle_scale = DEFAULT_PARTICLE_SCALE
+        self._particle_draft_active = False
+        self._prerender_confirm_visible = False
+        self._prerendering = False
+        self._prerender_progress = 0.0
+        self._prerender_step = 0
+        self._prerender_total_steps = 8
+        self._prerender_iter = None
+        self._prerender_timer = QTimer(self)
+        self._prerender_timer.setInterval(15)
+        self._prerender_timer.timeout.connect(self._step_prerender)
         self._accent_color = accent_color()
         self._storage_path = ""
         self._storage_visible = False
@@ -271,7 +315,9 @@ class QmlOptionsController(QObject):
 
     def _save_value(self, key: str, value) -> None:
         if self._persist_settings:
-            self._settings().setValue(key, value)
+            settings = self._settings()
+            settings.setValue(key, value)
+            settings.sync()
 
     # --- Properties ---
 
@@ -322,6 +368,30 @@ class QmlOptionsController(QObject):
     def backgroundImage(self) -> str:
         return self._background_image
 
+    @Property(float, notify=particleScaleChanged)
+    def particleScale(self) -> float:
+        return self._particle_scale
+
+    @Property(float, notify=pendingParticleScaleChanged)
+    def pendingParticleScale(self) -> float:
+        return self._pending_particle_scale
+
+    @Property(bool, notify=particleDraftActiveChanged)
+    def particleDraftActive(self) -> bool:
+        return self._particle_draft_active
+
+    @Property(bool, notify=prerenderConfirmVisibleChanged)
+    def prerenderConfirmVisible(self) -> bool:
+        return self._prerender_confirm_visible
+
+    @Property(bool, notify=prerenderingChanged)
+    def prerendering(self) -> bool:
+        return self._prerendering
+
+    @Property(float, notify=prerenderProgressChanged)
+    def prerenderProgress(self) -> float:
+        return self._prerender_progress
+
     @Property(str, notify=accentColorChanged)
     def accentColor(self) -> str:
         return self._accent_color
@@ -365,6 +435,55 @@ class QmlOptionsController(QObject):
     def accentSwatches(self) -> list[str]:
         return list(_ACCENT_SWATCHES)
 
+    @Property(int, constant=True)
+    def accentColumns(self) -> int:
+        return ACCENT_COLOR_COLUMNS
+
+    @Property(int, constant=True)
+    def accentRows(self) -> int:
+        return ACCENT_COLOR_ROWS
+
+    @Property(str, constant=True)
+    def defaultAccentColor(self) -> str:
+        return COLORS["Azul"].upper()
+
+    @Slot(str, result=int)
+    def nearestAccentSwatch(self, hex_color: str) -> int:
+        current = QColor(str(hex_color or "").strip())
+        if not current.isValid():
+            return 0
+        best_index = 0
+        best_dist = None
+        cr, cg, cb = current.red(), current.green(), current.blue()
+        for index, value in enumerate(_ACCENT_SWATCHES):
+            sample = QColor(value)
+            dist = (sample.red() - cr) ** 2 + (sample.green() - cg) ** 2 + (sample.blue() - cb) ** 2
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best_index = index
+        return best_index
+
+    @Slot(str, result=bool)
+    def isValidHexColor(self, value: str) -> bool:
+        return bool(_HEX_COLOR_RE.fullmatch(str(value or "").strip()))
+
+    @Slot(str, result="QVariantList")
+    def hexToRgb(self, hex_color: str) -> list[int]:
+        value = str(hex_color or "").strip()
+        if not _HEX_COLOR_RE.fullmatch(value):
+            return []
+        color = QColor(value)
+        if not color.isValid():
+            return []
+        return [color.red(), color.green(), color.blue()]
+
+    @Slot(str, str, str, result=str)
+    def rgbToHex(self, r: str, g: str, b: str) -> str:
+        values = [str(v).strip() for v in (r, g, b)]
+        if not all(v.isdigit() and 0 <= int(v) <= 255 for v in values):
+            return ""
+        return f"#{int(values[0]):02X}{int(values[1]):02X}{int(values[2]):02X}"
+
     # --- Slots ---
 
     @Slot()
@@ -399,6 +518,13 @@ class QmlOptionsController(QObject):
 
         self._background_image = str(settings.value("background/image", "") or "")
         self.backgroundImageChanged.emit()
+
+        self._particle_scale = _clamp_particle_scale(settings.value("background/particle_scale", DEFAULT_PARTICLE_SCALE))
+        self._pending_particle_scale = self._particle_scale
+        self._particle_draft_active = False
+        self.particleScaleChanged.emit()
+        self.pendingParticleScaleChanged.emit()
+        self.particleDraftActiveChanged.emit()
 
         color = QColor(str(settings.value("accent", COLORS["Azul"]) or COLORS["Azul"]))
         self._accent_color = color.name() if color.isValid() else COLORS["Azul"]
@@ -473,6 +599,140 @@ class QmlOptionsController(QObject):
         self._save_value("background/mode", normalized)
         self._save_value("background/image", new_path)
         self.backgroundApplied.emit(normalized, new_path)
+
+    @Slot(float)
+    def requestParticleScale(self, scale: float) -> None:
+        if self._prerendering or self._prerender_confirm_visible:
+            return
+        clamped = _clamp_particle_scale(scale)
+        if abs(clamped - self._particle_scale) < 1e-6:
+            return
+        if self._background_mode == "particles":
+            self._particle_scale = clamped
+            self.particleScaleChanged.emit()
+            self._save_value("background/particle_scale", clamped)
+            self.particleScaleApplied.emit(clamped)
+        elif self._background_mode == "particles_prerender":
+            self._pending_particle_scale = clamped
+            self.pendingParticleScaleChanged.emit()
+            self._prerender_confirm_visible = True
+            self.prerenderConfirmVisibleChanged.emit()
+
+    @Slot(float)
+    def stepParticleScale(self, delta: float) -> None:
+        if self._prerendering or self._prerender_confirm_visible:
+            return
+        stepped = round((self._particle_scale + float(delta)) / PARTICLE_SCALE_STEP) * PARTICLE_SCALE_STEP
+        self.requestParticleScale(stepped)
+
+    @Slot(float)
+    def stepParticleScaleDraft(self, delta: float) -> None:
+        if self._prerendering or self._prerender_confirm_visible:
+            return
+        base = self._pending_particle_scale if self._particle_draft_active else self._particle_scale
+        stepped = _clamp_particle_scale(round((base + float(delta)) / PARTICLE_SCALE_STEP) * PARTICLE_SCALE_STEP)
+        if not self._particle_draft_active:
+            self._particle_draft_active = True
+            self.particleDraftActiveChanged.emit()
+        if abs(stepped - self._pending_particle_scale) >= 1e-6:
+            self._pending_particle_scale = stepped
+            self.pendingParticleScaleChanged.emit()
+
+    @Slot()
+    def commitPendingParticleScale(self) -> None:
+        if self._prerendering or self._prerender_confirm_visible:
+            return
+        if not self._particle_draft_active:
+            return
+        target = self._pending_particle_scale
+        self._particle_draft_active = False
+        self.particleDraftActiveChanged.emit()
+        if abs(target - self._particle_scale) < 1e-6:
+            return
+        self.requestParticleScale(target)
+
+    @Slot()
+    def cancelParticlePrerender(self) -> None:
+        if self._prerendering:
+            return
+        if self._particle_draft_active:
+            self._particle_draft_active = False
+            self.particleDraftActiveChanged.emit()
+        if self._prerender_confirm_visible:
+            self._prerender_confirm_visible = False
+            self.prerenderConfirmVisibleChanged.emit()
+        if abs(self._pending_particle_scale - self._particle_scale) >= 1e-6:
+            self._pending_particle_scale = self._particle_scale
+            self.pendingParticleScaleChanged.emit()
+
+    @Slot()
+    def confirmParticlePrerender(self) -> None:
+        if self._prerendering or not self._prerender_confirm_visible:
+            return
+        self._prerender_confirm_visible = False
+        self.prerenderConfirmVisibleChanged.emit()
+        self._prerendering = True
+        self.prerenderingChanged.emit()
+        self._prerender_progress = 0.0
+        self.prerenderProgressChanged.emit()
+        self._prerender_step = 0
+        self._prerender_iter = None
+        try:
+            from .prerender_particles import PrerenderParticles
+
+            runner = PrerenderParticles([])
+            if hasattr(runner, "iter_prepare"):
+                self._prerender_iter = runner.iter_prepare(
+                    accent=self._accent_color,
+                    scale=self._pending_particle_scale,
+                )
+            else:
+                self._prerender_total_steps = 8
+        except Exception:
+            self._prerender_total_steps = 8
+        self._prerender_timer.start()
+
+    def _step_prerender(self) -> None:
+        if self._prerender_iter is not None:
+            for _ in range(12):
+                try:
+                    value = next(self._prerender_iter)
+                except StopIteration:
+                    self._finish_prerender()
+                    return
+                if isinstance(value, tuple) and len(value) == 2:
+                    done, total = value
+                    self._prerender_progress = max(0.0, min(1.0, float(done) / max(1.0, float(total))))
+                elif isinstance(value, (int, float)):
+                    self._prerender_progress = max(0.0, min(1.0, float(value)))
+                else:
+                    self._prerender_step += 1
+                    self._prerender_progress = min(0.95, self._prerender_step / max(1, self._prerender_total_steps))
+                if self._prerender_progress >= 1.0:
+                    self.prerenderProgressChanged.emit()
+                    self._finish_prerender()
+                    return
+            self.prerenderProgressChanged.emit()
+            return
+        self._prerender_step += 1
+        self._prerender_progress = min(1.0, self._prerender_step / max(1, self._prerender_total_steps))
+        self.prerenderProgressChanged.emit()
+        if self._prerender_step >= self._prerender_total_steps:
+            self._finish_prerender()
+
+    def _finish_prerender(self) -> None:
+        self._prerender_timer.stop()
+        self._prerender_iter = None
+        target = self._pending_particle_scale
+        self._particle_scale = target
+        self.particleScaleChanged.emit()
+        self._save_value("background/particle_scale", target)
+        if self._prerender_progress < 1.0:
+            self._prerender_progress = 1.0
+            self.prerenderProgressChanged.emit()
+        self._prerendering = False
+        self.prerenderingChanged.emit()
+        self.particleScaleApplied.emit(target)
 
     @Slot(int)
     def applyScreenSleep(self, minutes: int) -> None:

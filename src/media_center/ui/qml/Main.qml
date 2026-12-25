@@ -41,10 +41,81 @@ Rectangle {
             objectName: "homeLoader"
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: parent.bottom
+            anchors.bottom: whale.activeTheme === "classic" ? parent.bottom : undefined
+            anchors.verticalCenter: whale.activeTheme === "carousel" ? parent.verticalCenter : undefined
             height: whale.activeTheme === "classic" ? parent.height - header.height - 26 * whale.scaleFactor
                                                      : Math.min(parent.height - header.height, 330 * whale.scaleFactor)
             source: whale.activeTheme === "classic" ? "ClassicGridView.qml" : "CarouselView.qml"
+        }
+        Row {
+            id: controllerStatusWidget
+            objectName: "controllerStatusWidget"
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            spacing: Math.round(6 * whale.scaleFactor)
+            z: 1
+
+            Text {
+                id: controllerStatusLabel
+                objectName: "controllerStatusLabel"
+                anchors.verticalCenter: parent.verticalCenter
+                text: whale.controllerStatusText
+                color: whale.controllerConnected ? "#b8c9ff" : "#8d98aa"
+                font.pixelSize: Math.round(14 * whale.scaleFactor)
+                font.weight: Font.DemiBold
+            }
+
+            Item {
+                id: controllerBatteryIndicator
+                objectName: "controllerBatteryIndicator"
+                readonly property int level: whale.controllerBattery
+                readonly property color batteryColor: level < 0 ? "#8996aa"
+                                                    : level <= 20 ? "#ef6262"
+                                                    : level <= 50 ? "#e9b64d"
+                                                    : "#69d69b"
+                visible: whale.controllerConnected
+                width: Math.round(82 * whale.scaleFactor)
+                height: Math.round(22 * whale.scaleFactor)
+                anchors.verticalCenter: parent.verticalCenter
+
+                Rectangle {
+                    x: Math.round(1 * whale.scaleFactor)
+                    y: Math.round(5 * whale.scaleFactor)
+                    width: Math.round(28 * whale.scaleFactor)
+                    height: Math.round(12 * whale.scaleFactor)
+                    radius: Math.round(3 * whale.scaleFactor)
+                    color: "transparent"
+                    border.width: Math.max(1, Math.round(1.5 * whale.scaleFactor))
+                    border.color: controllerBatteryIndicator.batteryColor
+
+                    Rectangle {
+                        x: Math.round(2 * whale.scaleFactor)
+                        y: Math.round(2 * whale.scaleFactor)
+                        height: parent.height - Math.round(4 * whale.scaleFactor)
+                        width: controllerBatteryIndicator.level > 0
+                               ? Math.max(0, (parent.width - Math.round(4 * whale.scaleFactor)) * controllerBatteryIndicator.level / 100)
+                               : 0
+                        radius: Math.max(1, Math.round(1.5 * whale.scaleFactor))
+                        color: controllerBatteryIndicator.batteryColor
+                    }
+                }
+
+                Rectangle {
+                    x: Math.round(30 * whale.scaleFactor)
+                    y: Math.round(8 * whale.scaleFactor)
+                    width: Math.max(1, Math.round(2 * whale.scaleFactor))
+                    height: Math.round(6 * whale.scaleFactor)
+                    color: controllerBatteryIndicator.batteryColor
+                }
+
+                Text {
+                    x: Math.round(37 * whale.scaleFactor)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: controllerBatteryIndicator.level < 0 ? "—" : controllerBatteryIndicator.level + "%"
+                    color: controllerBatteryIndicator.batteryColor
+                    font.pixelSize: Math.round(13 * whale.scaleFactor)
+                }
+            }
         }
     }
     Item {

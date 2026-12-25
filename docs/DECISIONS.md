@@ -14,6 +14,7 @@
 | Conservar partículas originales y prerender como modos separados | Mantener la apariencia y limitar el repintado del modo prerender mediante regiones. |
 | Mantener integraciones como tiles opcionales | Las instalaciones nuevas deben funcionar sin servicios locales como Jellyfin o Portainer (aplica también a futuros plugins). |
 | Priorizar cambios reversibles y pruebas aisladas | Proteger la sesión física y comparar resultados sin interferencias. |
+| Fijar `QSG_RENDER_LOOP=basic` en `ui/graphics.py` cuando Qt Quick usa OpenGL | En PySide6 con OpenGL real (`eglfs` y `xcb` sobre Mesa Intel), el `threaded render loop` entra en deadlock con el GIL de Python al invocar overrides Python (`QuickWindow.event()`, `QQuickPaintedItem`). El bucle `basic` conserva la aceleración por hardware OpenGL sin bloquear el primer fotograma. |
 
 ## Decisiones sustituidas / históricas
 

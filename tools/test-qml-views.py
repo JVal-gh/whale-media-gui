@@ -183,6 +183,117 @@ class QmlViewsTests(unittest.TestCase):
         controller.set_suspended(False)
         view.close()
 
+    def test_carousel_ribbon_is_vertically_centered(self):
+        catalog = sample_catalog(5)
+        controller = WhaleController()
+        controller.set_active_theme("carousel")
+        controller.set_tiles(catalog)
+        view = create_quick_view(CAROUSEL_QML_PATH, controller, lambda: catalog)
+        self.addCleanup(view.deleteLater)
+        for height, scale in ((330, 1.0), (500, 1.0), (248, 0.75), (660, 2.0)):
+            with self.subTest(height=height, scale=scale):
+                controller.set_scale_factor(scale)
+                view.resize(1280, height)
+                view.show()
+                wait(60)
+                root = view.rootObject()
+                strip = root.findChild(object, "strip")
+                self.assertIsNotNone(strip)
+                strip_center_y = float(strip.property("y")) + float(strip.property("height")) / 2.0
+                self.assertAlmostEqual(strip_center_y, float(root.property("height")) / 2.0, delta=1.5)
+        view.close()
+
+    def test_system_header_expand_animation_and_accent_highlight(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtQml import QQmlProperty
+        from PySide6.QtQuick import QQuickView
+
+        header_path = Path(__file__).resolve().parents[1] / "src" / "media_center" / "ui" / "qml" / "SystemHeader.qml"
+        controller = WhaleController()
+        controller.set_scale_factor(1.0)
+        controller.refresh_theme_colors("#35d5e5")
+        view = QQuickView()
+        view.rootContext().setContextProperty("whale", controller)
+        view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+        view.setInitialProperties({"scaleFactor": 1.0})
+        view.setSource(QUrl.fromLocalFile(str(header_path)))
+        self.assertEqual(view.status(), QQuickView.Status.Ready, [e.toString() for e in view.errors()])
+        self.addCleanup(view.deleteLater)
+        root = view.rootObject()
+        self.assertIsNotNone(root)
+        view.resize(1280, 400)
+        view.show()
+        wait(40)
+
+        def find_item(node, name):
+            if node.objectName() == name:
+                return node
+            for child in node.childItems():
+                found = find_item(child, name)
+                if found is not None:
+                    return found
+            return None
+
+        gear_slot = find_item(root, "headerAction0")
+        gear_face = find_item(root, "headerButton0")
+        close_slot = find_item(root, "headerAction1")
+        power_slot = find_item(root, "headerAction5")
+        power_face = find_item(root, "headerButton5")
+        caption = find_item(root, "headerCaption")
+        self.assertIsNotNone(gear_slot)
+        self.assertIsNotNone(gear_face)
+        self.assertIsNotNone(close_slot)
+        self.assertIsNotNone(power_slot)
+        self.assertIsNotNone(power_face)
+        self.assertIsNotNone(caption)
+
+        # Collapsed initially
+        self.assertFalse(bool(root.property("expanded")))
+        self.assertFalse(bool(close_slot.property("visible")))
+        self.assertFalse(bool(power_slot.property("visible")))
+        self.assertEqual(QColor(gear_face.property("color")), QColor(57, 68, 84, 163))
+
+        # Selecting gear starts the staggered expand animation and applies the active accent color.
+        root.setProperty("selected", 0)
+        wait(100)
+        self.assertTrue(bool(root.property("expanded")))
+        progress_mid = float(root.property("expandProgress"))
+        self.assertGreater(progress_mid, 0.0)
+        self.assertLess(progress_mid, 1.0)
+        self.assertGreater(float(close_slot.property("opacity")), float(power_slot.property("opacity")))
+
+        wait(320)
+        self.assertAlmostEqual(float(root.property("expandProgress")), 1.0, delta=0.05)
+        self.assertTrue(bool(close_slot.property("visible")))
+        self.assertTrue(bool(power_slot.property("visible")))
+        self.assertEqual(QColor(gear_face.property("color")), controller.activeFillColor)
+        self.assertEqual(QColor(QQmlProperty.read(gear_face, "border.color")), QColor("#35d5e5"))
+        self.assertEqual(str(caption.property("text")), "Opciones")
+
+        # Selecting a dropdown option highlights it with the active accent color and updates caption.
+        root.setProperty("selected", 5)
+        wait(240)
+        self.assertEqual(QColor(power_face.property("color")), controller.activeFillColor)
+        self.assertEqual(QColor(QQmlProperty.read(power_face, "border.color")), QColor("#35d5e5"))
+        self.assertEqual(str(caption.property("text")), "Apagar")
+
+        # Changing accentColor dynamically updates both the expanded gear and selected option.
+        controller.refresh_theme_colors("#f28fc5")
+        wait(240)
+        self.assertEqual(QColor(gear_face.property("color")), controller.activeFillColor)
+        self.assertEqual(QColor(QQmlProperty.read(gear_face, "border.color")), QColor("#f28fc5"))
+        self.assertEqual(QColor(power_face.property("color")), controller.activeFillColor)
+        self.assertEqual(QColor(QQmlProperty.read(power_face, "border.color")), QColor("#f28fc5"))
+
+        # Collapsing with suspended=true snaps cleanly to 0 and hides dropdown items.
+        controller.set_suspended(True)
+        root.setProperty("selected", -1)
+        wait(40)
+        self.assertAlmostEqual(float(root.property("expandProgress")), 0.0, delta=0.01)
+        self.assertFalse(bool(close_slot.property("visible")))
+        self.assertFalse(bool(power_slot.property("visible")))
+        view.close()
+
     def test_classic_grid_view_layouts_3_7_and_9_tiles(self):
         for count in (3, 7, 9):
             with self.subTest(count=count):

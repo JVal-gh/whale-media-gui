@@ -187,6 +187,7 @@ class WhaleController(QObject):
     themeColorsChanged = Signal()
     iconRevisionChanged = Signal()
     selectedTileChanged = Signal()
+    controllerStatusChanged = Signal()
 
     tileActivated = Signal(int)
     tileSelected = Signal(int)
@@ -203,6 +204,9 @@ class WhaleController(QObject):
         self._scale_factor = 1.0
         self._suspended = False
         self._icon_revision = 0
+        self._controller_connected = False
+        self._controller_battery: int | None = None
+        self._controller_name = ""
         accent = QColor(accent_color())
         self._accent_color = accent
         fill = accent_tint("#344968", accent)
@@ -258,6 +262,18 @@ class WhaleController(QObject):
     def selectedDescription(self) -> str:
         tile = self._tiles.tile_at(self._selected_index)
         return tile.get("description", "") if tile else ""
+
+    @Property(bool, notify=controllerStatusChanged)
+    def controllerConnected(self) -> bool:
+        return self._controller_connected
+
+    @Property(int, notify=controllerStatusChanged)
+    def controllerBattery(self) -> int:
+        return -1 if self._controller_battery is None else self._controller_battery
+
+    @Property(str, notify=controllerStatusChanged)
+    def controllerStatusText(self) -> str:
+        return "Mando Xbox conectado" if self._controller_connected else "Mando Xbox desconectado"
 
     # --- Slots callable from QML ---
 
@@ -337,6 +353,28 @@ class WhaleController(QObject):
         if suspended != self._suspended:
             self._suspended = suspended
             self.suspendedChanged.emit()
+
+    def set_controller_status(
+        self,
+        connected: bool,
+        battery: int | None = None,
+        name: str = "",
+    ) -> None:
+        connected = bool(connected)
+        clamped_battery = (
+            None if (not connected or battery is None) else max(0, min(100, int(battery)))
+        )
+        name = str(name) if connected else ""
+        changed = (
+            connected != self._controller_connected
+            or clamped_battery != self._controller_battery
+            or name != self._controller_name
+        )
+        self._controller_connected = connected
+        self._controller_battery = clamped_battery
+        self._controller_name = name
+        if changed:
+            self.controllerStatusChanged.emit()
 
     def refresh_theme_colors(self, accent: str | QColor | None = None) -> None:
         chosen = QColor(accent if accent is not None else accent_color())

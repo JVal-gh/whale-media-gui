@@ -350,6 +350,153 @@ class QuickWindowTests(unittest.TestCase):
         wait(80)
         self.assertFalse(bool(root.property("overlayOpen")))
 
+    def test_controller_status_widget_in_main_qml(self):
+        window = self._new_window("classic")
+        root = window.rootObject()
+        widget = root.findChild(object, "controllerStatusWidget")
+        label = root.findChild(object, "controllerStatusLabel")
+        battery = root.findChild(object, "controllerBatteryIndicator")
+        self.assertIsNotNone(widget)
+        self.assertIsNotNone(label)
+        self.assertIsNotNone(battery)
+
+        # Initially disconnected
+        self.assertEqual(str(label.property("text")), "Mando Xbox desconectado")
+        self.assertFalse(bool(battery.property("visible")))
+
+        # Connected without known battery
+        window._on_controller_connected("Xbox Wireless Controller")
+        wait(20)
+        self.assertEqual(str(label.property("text")), "Mando Xbox conectado")
+        self.assertTrue(bool(battery.property("visible")))
+        self.assertEqual(int(battery.property("level")), -1)
+
+        # Battery update
+        window._set_controller_battery(72)
+        wait(20)
+        self.assertEqual(int(battery.property("level")), 72)
+
+        # Disconnected / unavailable
+        window._on_controller_unavailable("Se perdió la conexión")
+        wait(20)
+        self.assertEqual(str(label.property("text")), "Mando Xbox desconectado")
+        self.assertFalse(bool(battery.property("visible")))
+
+    def test_volume_configurator_launch(self):
+        import sys
+        from media_center.handoff import CONTROLLER_POLICY_ENV
+        from media_center.volume_launch import VOLUME_ARGS, VOLUME_OPTION_ID
+
+        window = self._new_window("classic")
+        window.native_display = False
+
+        # Desktop launch uses ApplicationService with volume module args.
+        with patch.dict(os.environ, {ACTIONS_ENV: ""}, clear=False):
+            with patch.object(window.service, "launch", return_value=True) as launch_mock, patch.object(
+                window, "showMinimized"
+            ) as min_mock:
+                window._open_volume_configurator()
+                launch_mock.assert_called_once()
+                argv = launch_mock.call_args.args[0]
+                env = launch_mock.call_args.kwargs["env"]
+                self.assertEqual(argv, [sys.executable, *VOLUME_ARGS])
+                self.assertIn(env[CONTROLLER_POLICY_ENV], ("enabled", "disabled"))
+                self.assertTrue(window.external_active)
+                min_mock.assert_called_once()
+                window.external_active = False
+
+        # Handoff mode delegates to request_handoff("volumes", VOLUME_OPTION_ID).
+        with patch.dict(os.environ, {ACTIONS_ENV: "volumes"}, clear=False):
+            with patch.object(window, "request_handoff", return_value=True) as handoff_mock:
+                window._open_volume_configurator()
+                handoff_mock.assert_called_once_with("volumes", VOLUME_OPTION_ID)
+
+        # Native EGLFS display without handoff shows notice instead of crashing.
+        window.native_display = True
+        with patch.dict(os.environ, {ACTIONS_ENV: ""}, clear=False):
+            window._open_volume_configurator()
+            self.assertIn("X11", str(window.rootObject().property("notice")))
+
+    def test_options_settings_persist_across_window_instances(self):
+        first = self._new_window("classic")
+        first.system_action("options")
+        wait(60)
+        options_item = first._overlay_item()
+        self.assertIsNotNone(options_item)
+        ctrl = options_item.findChild(object, "optionsController")
+        self.assertIsNotNone(ctrl)
+        self.assertTrue(bool(ctrl.property("persistSettings")))
+
+        # Persist theme, accent, and controller address.
+        ctrl.applyTheme("carousel")
+        ctrl.applyAccent("#11AA55")
+        first._on_resync_finished(True, "OK", "AA:BB:CC:DD:EE:FF")
+        wait(40)
+        self.assertEqual(first.whale_controller.activeTheme, "carousel")
+
+        # Verify a brand-new QuickWindow instance reads the persisted values.
+        second = QuickWindow(load_config(None), capture_allowed=False)
+        second.resize(1280, 720)
+        self.addCleanup(second.deleteLater)
+        self.addCleanup(second.close)
+        self.assertEqual(second.whale_controller.activeTheme, "carousel")
+        self.assertEqual(second.settings.value("theme"), "carousel")
+        self.assertEqual(str(second.settings.value("accent")).upper(), "#11AA55")
+        self.assertEqual(second.settings.value("controller/address"), "AA:BB:CC:DD:EE:FF")
+
+    def test_tile_edits_and_carousel_order_persist_across_instances(self):
+        from media_center.services import tile_catalog as tc_mod
+
+        tiles_file = self.tmpdir / "tiles.json"
+        order_file = self.tmpdir / "carousel-order.json"
+        with patch.object(tc_mod, "tile_catalog_path", return_value=tiles_file), patch.object(
+            tc_mod, "carousel_order_path", return_value=order_file
+        ), patch.object(qw_mod, "tile_catalog_path", return_value=tiles_file), patch.object(
+            qw_mod, "carousel_order_path", return_value=order_file
+        ):
+            first = self._new_window("carousel")
+            original_ids = [t["id"] for t in first.tile_catalog]
+            self.assertGreaterEqual(len(original_ids), 2)
+
+            # Live carousel reorder persists to carousel-order.json.
+            first.select_tile(0)
+            first.toggle_reorder()
+            first.move_focus(1, 0)
+            first.toggle_reorder()
+            self.assertTrue(order_file.exists())
+            reordered_ids = [first.tile_catalog[i]["id"] for i in first.whale_controller.tiles.ordered_app_indices()]
+            self.assertEqual(reordered_ids[:2], [original_ids[1], original_ids[0]])
+
+            # TileManager save persists renamed tile + order to tiles.json and carousel-order.json.
+            edited = [dict(t) for t in first.tile_catalog]
+            edited[0]["name"] = "Renamed Test Tile"
+            first._tile_edit_revisions = (
+                tc_mod.tile_revision(tiles_file),
+                tc_mod.tile_revision(order_file),
+            )
+            first._save_managed_tiles(edited)
+            self.assertTrue(tiles_file.exists())
+
+            # Fresh QuickWindow instance sees both edited tile name and persisted order.
+            second = QuickWindow(load_config(None), capture_allowed=False)
+            second.resize(1280, 720)
+            self.addCleanup(second.deleteLater)
+            self.addCleanup(second.close)
+            loaded_names = {t["id"]: t["name"] for t in second.tile_catalog}
+            self.assertEqual(loaded_names[edited[0]["id"]], "Renamed Test Tile")
+            loaded_order = [second.tile_catalog[i]["id"] for i in second.whale_controller.tiles.ordered_app_indices()]
+            self.assertEqual(loaded_order, [t["id"] for t in edited])
+
+    def test_particle_scale_applied_updates_background_layer(self):
+        window = self._new_window("classic")
+        bg = window.rootObject().findChild(object, "backgroundLayer")
+        self.assertIsNotNone(bg)
+
+        with patch.object(bg, "loadFromSettings", wraps=bg.loadFromSettings) as load_mock:
+            window._apply_particle_scale(1.75)
+            self.assertAlmostEqual(float(bg.property("particleScale")), 1.75, places=2)
+            load_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
