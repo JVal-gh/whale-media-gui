@@ -22,6 +22,7 @@ import urllib.request
 
 DEFAULT_REPO = "JVal-gh/whale-media-gui"
 DEFAULT_CHANNEL = "releases"
+VALID_CHANNELS = ("releases", "tags", "branch")
 DEFAULT_BRANCH = "refactor/stability"
 DEFAULT_API_BASE = "https://api.github.com"
 DEFAULT_ARCHIVE_BASE = "https://github.com"
@@ -344,35 +345,16 @@ def check_for_updates(
     current_commit = resolved.installed_commit
     api = api_base.rstrip("/")
     archive = archive_base.rstrip("/")
-    norm_channel = "branch" if channel == "branch" else "releases"
+    norm_channel = channel if channel in VALID_CHANNELS else DEFAULT_CHANNEL
     clean_repo = str(repo or DEFAULT_REPO).strip().strip("/")
     clean_branch = str(branch or DEFAULT_BRANCH).strip()
 
     try:
         if norm_channel == "releases":
-            release_data = None
             try:
                 release_data = _fetch_json(f"{api}/repos/{clean_repo}/releases/latest", timeout=timeout)
             except urllib.error.HTTPError as http_err:
-                if http_err.code != 404:
-                    raise
-            tag = ""
-            tarball_url = ""
-            commit = ""
-            if isinstance(release_data, dict) and release_data.get("tag_name"):
-                tag = str(release_data["tag_name"]).strip()
-                tarball_url = str(release_data.get("tarball_url") or "")
-                commit = str(release_data.get("target_commitish") or "")
-            else:
-                tags_data = _fetch_json(f"{api}/repos/{clean_repo}/tags?per_page=30", timeout=timeout)
-                if not isinstance(tags_data, list):
-                    tags_data = []
-                candidates = [
-                    item
-                    for item in tags_data
-                    if isinstance(item, dict) and str(item.get("name", "")).startswith("v") and parse_version(item.get("name", ""))
-                ]
-                if not candidates:
+                if http_err.code == 404:
                     return UpdateCheckResult(
                         ok=True,
                         update_available=False,
@@ -381,24 +363,31 @@ def check_for_updates(
                         ref="",
                         commit="",
                         tarball_url="",
-                        message="No se encontraron versiones publicadas en el repositorio.",
+                        message="No se encontraron releases publicadas en el repositorio.",
                     )
-                best = max(candidates, key=lambda item: parse_version(str(item.get("name", ""))))
-                tag = str(best["name"]).strip()
-                tarball_url = str(best.get("tarball_url") or "")
-                commit_obj = best.get("commit")
-                if isinstance(commit_obj, dict):
-                    commit = str(commit_obj.get("sha") or "")[:7]
-            if not tarball_url:
-                tarball_url = f"{archive}/{clean_repo}/tar.gz/refs/tags/{tag}"
+                raise
+            if not isinstance(release_data, dict) or not release_data.get("tag_name"):
+                return UpdateCheckResult(
+                    ok=True,
+                    update_available=False,
+                    current_version=current_version,
+                    available_version="",
+                    ref="",
+                    commit="",
+                    tarball_url="",
+                    message="No se encontraron releases publicadas en el repositorio.",
+                )
+            tag = str(release_data["tag_name"]).strip()
+            tarball_url = str(release_data.get("tarball_url") or "") or f"{archive}/{clean_repo}/tar.gz/refs/tags/{tag}"
+            commit = str(release_data.get("target_commitish") or "")[:7]
             available_version = tag.lstrip("vV")
             update_available = bool(
                 parse_version(tag) and (not current_version or parse_version(tag) > parse_version(current_version))
             )
             msg = (
-                f"Nueva versión disponible: {tag}."
+                f"Nueva release disponible: {tag}."
                 if update_available
-                else f"Ya tienes la última versión ({current_version or tag})."
+                else f"Ya tienes la última release ({current_version or tag})."
             )
             return UpdateCheckResult(
                 ok=True,
@@ -406,7 +395,54 @@ def check_for_updates(
                 current_version=current_version,
                 available_version=available_version,
                 ref=tag,
-                commit=commit[:7],
+                commit=commit,
+                tarball_url=tarball_url,
+                message=msg,
+            )
+
+        if norm_channel == "tags":
+            tags_data = _fetch_json(f"{api}/repos/{clean_repo}/tags?per_page=30", timeout=timeout)
+            if not isinstance(tags_data, list):
+                tags_data = []
+            candidates = [
+                item
+                for item in tags_data
+                if isinstance(item, dict)
+                and str(item.get("name", "")).strip().startswith(("v", "V"))
+                and parse_version(str(item.get("name", "")))
+            ]
+            if not candidates:
+                return UpdateCheckResult(
+                    ok=True,
+                    update_available=False,
+                    current_version=current_version,
+                    available_version="",
+                    ref="",
+                    commit="",
+                    tarball_url="",
+                    message="No se encontraron tags publicados en el repositorio.",
+                )
+            best = max(candidates, key=lambda item: parse_version(str(item.get("name", ""))))
+            tag = str(best["name"]).strip()
+            tarball_url = str(best.get("tarball_url") or "") or f"{archive}/{clean_repo}/tar.gz/refs/tags/{tag}"
+            commit_obj = best.get("commit")
+            commit = str(commit_obj.get("sha") or "")[:7] if isinstance(commit_obj, dict) else ""
+            available_version = tag.lstrip("vV")
+            update_available = bool(
+                parse_version(tag) and (not current_version or parse_version(tag) > parse_version(current_version))
+            )
+            msg = (
+                f"Nuevo tag disponible: {tag}."
+                if update_available
+                else f"Ya tienes el último tag ({current_version or tag})."
+            )
+            return UpdateCheckResult(
+                ok=True,
+                update_available=update_available,
+                current_version=current_version,
+                available_version=available_version,
+                ref=tag,
+                commit=commit,
                 tarball_url=tarball_url,
                 message=msg,
             )

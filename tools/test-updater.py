@@ -152,7 +152,11 @@ def test_mock_http_check_and_direct_update_rollback(base: str, state: _MockGitHu
 
         tar_v15 = _make_repo_tarball(version="0.0.15", install_sh_content="#!/bin/bash\necho v2\n")
         state.routes = {
-            "/repos/test/whale/releases/latest": (404, "application/json", b'{"message":"none"}'),
+            "/repos/test/whale/releases/latest": (
+                200,
+                "application/json",
+                json.dumps({"tag_name": "v0.0.14.2", "target_commitish": "1111111"}).encode("utf-8"),
+            ),
             "/repos/test/whale/tags": (
                 200,
                 "application/json",
@@ -171,9 +175,20 @@ def test_mock_http_check_and_direct_update_rollback(base: str, state: _MockGitHu
         assert layout.can_update
         assert not layout.has_rollback
 
-        check = check_for_updates(
+        # Releases channel sees only published GitHub Releases (v0.0.14.2 -> up to date).
+        rel_check = check_for_updates(
             repo="test/whale",
             channel="releases",
+            layout=layout,
+            api_base=base,
+            archive_base=base,
+        )
+        assert rel_check.ok and not rel_check.update_available, rel_check
+
+        # Tags channel sees the newer v0.0.15 tag even before a Release is created.
+        check = check_for_updates(
+            repo="test/whale",
+            channel="tags",
             layout=layout,
             api_base=base,
             archive_base=base,
@@ -182,7 +197,7 @@ def test_mock_http_check_and_direct_update_rollback(base: str, state: _MockGitHu
         assert check.available_version == "0.0.15"
         assert check.ref == "v0.0.15"
 
-        res = apply_update(check, layout=layout, channel="releases")
+        res = apply_update(check, layout=layout, channel="tags")
         assert res.ok, res
         assert res.version == "0.0.15"
         assert "install.sh" in res.system_warning, res
@@ -350,6 +365,13 @@ def test_qml_updates_overlay() -> None:
             assert ctrl.property("installedVersion") == "0.0.15"
             assert ctrl.property("previousVersion") == "0.0.14.2"
             assert ctrl.property("hasRollback") is True
+            assert ctrl.property("updateChannel") == "releases"
+            ctrl.toggleUpdateChannel()
+            assert ctrl.property("updateChannel") == "tags"
+            ctrl.toggleUpdateChannel()
+            assert ctrl.property("updateChannel") == "branch"
+            ctrl.toggleUpdateChannel()
+            assert ctrl.property("updateChannel") == "releases"
 
             # Navigate to row 2 (Rollback) -> open confirm modal -> accept
             item.moveFocus(0, 1)

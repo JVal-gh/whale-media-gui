@@ -17,6 +17,7 @@ from ..services.updater import (
     DEFAULT_BRANCH,
     DEFAULT_CHANNEL,
     DEFAULT_REPO,
+    VALID_CHANNELS,
     apply_update,
     check_for_updates,
     detect_install_layout,
@@ -572,7 +573,7 @@ class QmlOptionsController(QObject):
             self.x11FailsafeChanged.emit()
 
         channel = str(settings.value("updates/channel", DEFAULT_CHANNEL) or DEFAULT_CHANNEL)
-        self._update_channel = "branch" if channel == "branch" else "releases"
+        self._update_channel = channel if channel in VALID_CHANNELS else DEFAULT_CHANNEL
         self.refreshUpdateInfo()
 
     @Slot()
@@ -910,16 +911,18 @@ class QmlOptionsController(QObject):
     def toggleUpdateChannel(self) -> None:
         if self._update_busy:
             return
-        self._update_channel = "branch" if self._update_channel == "releases" else "releases"
+        idx = VALID_CHANNELS.index(self._update_channel) if self._update_channel in VALID_CHANNELS else 0
+        self._update_channel = VALID_CHANNELS[(idx + 1) % len(VALID_CHANNELS)]
         self._update_available = False
         self._available_version = ""
         self._last_update_check = None
         self._update_system_warning = ""
-        self._update_status_text = (
-            f"Canal cambiado a rama {self._update_branch}."
-            if self._update_channel == "branch"
-            else "Canal cambiado a releases (tags v*)."
-        )
+        if self._update_channel == "releases":
+            self._update_status_text = "Canal cambiado a Releases oficiales."
+        elif self._update_channel == "tags":
+            self._update_status_text = "Canal cambiado a Tags (v*)."
+        else:
+            self._update_status_text = f"Canal cambiado a rama {self._update_branch}."
         self._update_error_text = ""
         self._save_value("updates/channel", self._update_channel)
         self.updateStateChanged.emit()

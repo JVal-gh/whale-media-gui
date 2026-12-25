@@ -2177,13 +2177,15 @@ Rectangle {
                     Text {
                         text: opts.updateChannel === "branch"
                               ? ("Canal: Rama " + opts.updateBranch)
-                              : "Canal: Releases (tags v*)"
+                              : (opts.updateChannel === "tags"
+                                 ? "Canal: Tags (v*)"
+                                 : "Canal: Releases oficiales")
                         color: "#ffffff"
                         font.pixelSize: px(19)
                         font.bold: true
                     }
                     Text {
-                        text: "Pulsa para alternar entre versiones publicadas y la rama de desarrollo"
+                        text: "Pulsa para alternar entre Releases, Tags (v*) y rama de desarrollo"
                         color: "#a9b3c5"
                         font.pixelSize: px(14)
                         elide: Text.ElideRight
